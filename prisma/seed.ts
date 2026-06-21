@@ -20,6 +20,7 @@ const PERMISSIONS: PermissionSeed[] = [
   { code: "usuarios.crear", description: "Crear usuarios" },
   { code: "usuarios.editar", description: "Editar usuarios" },
   { code: "usuarios.desactivar", description: "Desactivar usuarios" },
+  { code: "roles.ver", description: "Ver roles" },
   { code: "roles.gestionar", description: "Gestionar roles" },
   { code: "permisos.gestionar", description: "Gestionar permisos" },
   { code: "colegios.ver", description: "Ver colegios" },

@@ -4,9 +4,9 @@
 
 ## Estado general
 
-- **Estado**: Fase 2C completada (en desarrollo).
-- **Fase actual**: Fase 2C — Autenticación, sesiones y RBAC en servidor (terminada).
-- **Próxima fase**: Fase 3 — Usuarios, roles, permisos, asesores y colegios (no iniciada).
+- **Estado**: Fase 3A completada (en desarrollo).
+- **Fase actual**: Fase 3A — Usuarios, roles y perfiles de asesor (terminada).
+- **Próxima fase**: Fase 3B — CRUD de colegios (no iniciada).
 - **Fecha**: 2026-06-21.
 
 ## Documentos revisados
@@ -314,6 +314,65 @@ rate limiting (obligatoria antes de producción).
 
 ---
 
+## Fase 3A — Resultado (usuarios, roles y perfiles de asesor)
+
+### Funcionalidades completadas
+
+- **Módulos** nuevos: `auditoria` (`recordAudit(tx, …)` transaccional, redacta secretos),
+  `rbac` (catálogo de roles + `roleHasPermission` + constantes), `asesores` (perfil +
+  `countActiveAssignments`), y `usuarios` ampliado (repository/servicio/schemas/actions/types).
+- **CRUD de usuarios** vía servicios/actions con autorización por permiso y **auditoría en la misma
+  transacción**: crear, editar, activar/desactivar (`isActive`), eliminación lógica (`deletedAt`).
+- **Contraseñas**: cambio propio (verifica la actual) y restablecimiento por administrador (solo
+  hash bcrypt; la auditoría registra únicamente `passwordUpdated`, actor y fecha — sin secretos).
+- **Asignación de rol por código estable** con gestión del `AsesorProfile` (crear/reactivar/
+  desactivar) evitando duplicados.
+- **Soft delete con filtros explícitos `deletedAt: null`** en todos los repositorios (sin extensión
+  global).
+- **UI mínima funcional** protegida: `/usuarios` (búsqueda + filtro por rol/estado + paginación),
+  `/usuarios/nuevo`, `/usuarios/[id]` (datos, rol, estado, reset), `/perfil/seguridad`. Navegación
+  por permisos en la cabecera.
+- **Seed**: añadido `roles.ver` (16 permisos). Verificado: `JEFE_SISTEMAS/JEFE_SOPORTE/JEFE_ADMIN`
+  tienen `roles.ver = true`; `COMERCIAL/ASESOR = false`. **`alexis` (JEFE_SOPORTE) sin cambios.**
+
+### Protecciones administrativas implementadas
+
+- No autodesactivación ni autoeliminación; el reset administrativo no aplica a la propia cuenta
+  (debe usar «cambiar mi contraseña» con la actual).
+- No se permite dejar el sistema **sin super administrador activo** (centinela: permiso
+  `configuracion.gestionar`).
+- Cambio de rol de un **asesor con asignaciones activas** bloqueado hasta resolverlas; si no tiene,
+  el perfil se **elimina lógicamente** (conserva historial); al volver a ser asesor, se **reactiva**
+  el perfil existente (sin duplicar).
+
+### Archivos creados / modificados
+
+- Creados: `src/lib/{db,action-helpers}.ts`; `src/modules/auditoria/**`, `src/modules/rbac/**`,
+  `src/modules/asesores/**`; `src/modules/usuarios/{services/user-service, schemas/user-schema,
+  types, actions/*}.ts`; páginas en `src/app/(dashboard)/{usuarios,usuarios/nuevo,usuarios/[id],
+  perfil/seguridad}`; componentes `src/components/usuarios/*` y `auth/ChangePasswordForm`;
+  3 archivos de test nuevos.
+- Modificados: `src/modules/usuarios/repositories/user-repository.ts` (CRUD/listado/super-admin),
+  `prisma/seed.ts` (`roles.ver`), `src/components/layout/{AppShell,AppHeader}.tsx` (nav por
+  permisos), `src/app/(dashboard)/layout.tsx`, `src/modules/auditoria/services/audit-service.ts`.
+- **Migraciones**: ninguna (los modelos ya existían; solo cambio de seed).
+
+### Comandos ejecutados (validaciones)
+
+- `npm run lint` → sin errores. `npm run typecheck` → sin errores.
+- `npm run test` → **27/27** en verde (rbac, auth-service, permissions, audit-service, user-service).
+- `npm run build` → exitoso; rutas `/usuarios`, `/usuarios/[id]`, `/usuarios/nuevo`,
+  `/perfil/seguridad` + proxy.
+- `npx prisma db seed` → idempotente (16 permisos, 5 roles); verificación de `roles.ver` por rol.
+
+### Errores corregidos
+
+- Tipado `Json` de Prisma 7 en `recordAudit` → cast a `Prisma.InputJsonValue`.
+- Redacción de auditoría demasiado amplia (redactaba `passwordUpdated`) → coincidencia precisa
+  (exactos + contención de hash/token/secret) que conserva banderas legítimas.
+
+---
+
 ## Decisiones técnicas
 
 ### Aprobadas (Fase 1)
@@ -330,6 +389,19 @@ rate limiting (obligatoria antes de producción).
    componente separado para permisos insuficientes (403), a conectar en Fase 2.
 5. **Página `/dashboard` de fundación** (no es el Dashboard BI de Fase 9): existe para que el shell
    se renderice en uso real; muestra un estado vacío honesto, sin datos.
+
+### Aprobadas (Fase 3A)
+
+1. **Soft delete = filtros explícitos `deletedAt: null`** (sin extensión global de Prisma).
+2. **UI mínima ya en 3A** (listado/búsqueda/filtros básicos, formularios); TanStack Table, semáforos
+   y filtros avanzados quedan para 3D.
+3. **Auditoría transaccional** (`recordAudit(tx, …)`) en cada mutación; snapshots **sin** contraseñas/
+   hashes/tokens/secretos (en password solo se registra que se actualizó).
+4. **Servicios = frontera de autorización** (`requirePermission` dentro del servicio); las actions
+   son adaptadores delgados.
+5. **Super administrador = permiso centinela `configuracion.gestionar`** (no se hardcodean códigos).
+6. **`username` reservado** por usuarios eliminados (no reutilización silenciosa).
+7. **`roles.ver`** como permiso estable para el catálogo de roles.
 
 ### Aprobadas (Fase 2C)
 
@@ -375,9 +447,9 @@ rate limiting (obligatoria antes de producción).
 1. **Almacenamiento de evidencias**: filesystem local detrás de interfaz reemplazable (recomendado)
    vs. objetos S3-compatible desde el inicio (Fases 5 y 7).
 2. **Librerías PDF/XLSX**: selección concreta en Fase 10 (toca `package.json`).
-3. **Soft delete centralizado**: *Prisma Client Extension* global vs. filtro explícito por
-   repository (a fijar en Fase 3).
+3. **Soft delete centralizado**: **resuelto** — filtros explícitos `deletedAt: null` (Fase 3A).
 4. **Framework de pruebas**: **resuelto** — Vitest incorporado en Fase 2C.
+5. **Estado del colegio** (`Colegio.estado` string vs. catálogo `EstadoColegio`): a decidir en 3B.
 
 ## Contradicciones o ambigüedades
 
@@ -405,31 +477,28 @@ rate limiting (obligatoria antes de producción).
 - Migración `next-auth` v4 → v5 — **resuelto en Fase 2C** (instalación normal, sin flags).
 - Compatibilidad de Prisma 7 — **resuelto en Fase 2B**. En clones nuevos hay que correr
   `npm run db:generate` (o `build`, que ya lo incluye) porque `src/generated` está ignorado.
-- Fugas de aislamiento por asesor (IDOR) — desde Fase 3.
-- Condiciones de carrera en el límite de 50 colegios — Fase 3.
+- Fugas de aislamiento por asesor (IDOR) — desde Fase 3C (asignaciones).
+- Condiciones de carrera en el límite de 50 colegios — Fase 3C (validar transaccionalmente).
+- Asignación activa duplicada — Fase 3C (evaluar índice único parcial).
 - Zonas horarias en el cálculo del SLA de 24h — Fase 7.
 - Consultas costosas / N+1 en el Dashboard BI — Fase 9.
 
 ## Bloqueos
 
-- Ninguno para la Fase 2C (completada).
-- **Higiene de credencial**: ya **no** se necesita `PGPASSWORD` (la app usa `colegios_app` vía
-  `.env`; las migraciones usan `migrate deploy` sobre la base ya provista). Conviene eliminarla:
+- Ninguno para la Fase 3A (completada).
+- **Higiene de credencial**: ya **no** se necesita `PGPASSWORD`. Conviene eliminarla:
   `setx PGPASSWORD ""` y/o `[Environment]::SetEnvironmentVariable('PGPASSWORD',$null,'User')`.
-- Aún **no existe ningún usuario**: para entrar hay que crear el primero con `npm run create:admin`
-  (definiendo `ADMIN_USERNAME`/`ADMIN_PASSWORD`/`ADMIN_ROLE_CODE` en el entorno, transitorios).
-  Primer usuario previsto: `alexis` / rol `JEFE_SOPORTE` (nombre visible derivado: `Alexis`).
+- Pruebas de **integración con BD** pendientes: se prepararán con una base dedicada en Fase 3C.
 
 ## Siguiente acción recomendada
 
-Autenticación (por **username**) y RBAC listos y validados (lint/typecheck/test/build en verde).
-Pasos sugeridos:
+Gestión de usuarios/roles/perfiles de asesor lista y validada (lint/typecheck/test/build en verde),
+con `alexis` (JEFE_SOPORTE) operativo. Pasos sugeridos:
 
-1. **Crear el primer usuario** con `npm run create:admin` (variables transitorias `ADMIN_USERNAME`,
-   `ADMIN_PASSWORD`, `ADMIN_ROLE_CODE`) y verificar manualmente el login en `/login` → `/dashboard`.
-2. Planificar la **Fase 3 — Usuarios, roles, permisos, asesores y colegios** (CRUD, asignación,
-   regla de 50, aislamiento, semáforo), reutilizando `requireUser/requirePermission/requireRole`.
-3. Antes de **producción**: implementar **rate limiting** de login (requisito obligatorio) y revisar
-   el `npm audit` transitivo.
+1. Verificación manual de la UI: entrar con `alexis`, abrir `/usuarios`, crear/editar usuarios,
+   asignar roles y probar `/perfil/seguridad`.
+2. Planificar la **Fase 3B — CRUD de colegios** (incluida la decisión `Colegio.estado` string vs.
+   catálogo `EstadoColegio`), reutilizando auditoría, soft delete y los helpers de autorización.
+3. Antes de **producción**: implementar **rate limiting** de login (requisito obligatorio).
 
-> **Detener aquí.** Fase 2C terminada; no se inicia la Fase 3.
+> **Detener aquí.** Fase 3A terminada; no se inician colegios, asignaciones ni fases posteriores.

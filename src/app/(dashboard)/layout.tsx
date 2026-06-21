@@ -13,5 +13,5 @@ export default async function DashboardLayout({ children }: { children: ReactNod
   if (!user) {
     redirect("/login");
   }
-  return <AppShell userName={user.name}>{children}</AppShell>;
+  return <AppShell user={user}>{children}</AppShell>;
 }

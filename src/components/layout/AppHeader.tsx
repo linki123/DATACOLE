@@ -1,13 +1,17 @@
+import Link from "next/link";
 import { logoutAction } from "@/modules/usuarios/actions/logout-action";
+import { hasPermission, type CurrentUser } from "@/lib/rbac";
 import { cn } from "@/lib/utils";
 
 type AppHeaderProps = {
   className?: string;
-  userName?: string;
+  user: CurrentUser;
 };
 
-/** Cabecera del área interna. Presentacional + cierre de sesión (Server Action). */
-export function AppHeader({ className, userName }: AppHeaderProps) {
+const linkClass = "text-sm text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100";
+
+/** Cabecera del área interna: navegación según permisos + cierre de sesión. */
+export function AppHeader({ className, user }: AppHeaderProps) {
   return (
     <header
       className={cn(
@@ -16,13 +20,16 @@ export function AppHeader({ className, userName }: AppHeaderProps) {
       )}
     >
       <div className="mx-auto flex h-14 w-full max-w-7xl items-center justify-between gap-3 px-4 sm:px-6 lg:px-8">
-        <span className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-          Sistema de Gestión y Recuperación de Colegios
-        </span>
-        <div className="flex items-center gap-3">
-          {userName ? (
-            <span className="text-sm text-zinc-600 dark:text-zinc-400">{userName}</span>
+        <nav className="flex items-center gap-4">
+          <span className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">Colegios</span>
+          <Link href="/dashboard" className={linkClass}>Panel</Link>
+          {hasPermission(user, "usuarios.ver") ? (
+            <Link href="/usuarios" className={linkClass}>Usuarios</Link>
           ) : null}
+          <Link href="/perfil/seguridad" className={linkClass}>Mi seguridad</Link>
+        </nav>
+        <div className="flex items-center gap-3">
+          <span className="text-sm text-zinc-600 dark:text-zinc-400">{user.name}</span>
           <form action={logoutAction}>
             <button
               type="submit"
