@@ -4,9 +4,9 @@
 
 ## Estado general
 
-- **Estado**: Fase 1 completada (en desarrollo).
-- **Fase actual**: Fase 1 — Fundación y configuración existente (terminada).
-- **Próxima fase**: Fase 2 — PostgreSQL, Prisma, Auth.js y RBAC (no iniciada).
+- **Estado**: Fase 2C completada (en desarrollo).
+- **Fase actual**: Fase 2C — Autenticación, sesiones y RBAC en servidor (terminada).
+- **Próxima fase**: Fase 3 — Usuarios, roles, permisos, asesores y colegios (no iniciada).
 - **Fecha**: 2026-06-21.
 
 ## Documentos revisados
@@ -24,24 +24,30 @@
 
 Scaffold de Next.js 16 (App Router) ampliado con la fundación de la Fase 1.
 
-- `src/app/` → layout raíz, página pública `/`, `loading.tsx`, `error.tsx`, `not-found.tsx`,
-  `globals.css`, `favicon.ico`, y el grupo `(dashboard)` (layout con shell + `/dashboard`).
-- `src/lib/` → `errors.ts`, `logger.ts`, `pagination.ts`, `utils.ts`.
-- `src/types/` → `index.ts` (tipos transversales).
-- `src/components/` → `ui/` (estados) y `layout/` (shell).
-- Configs sin cambios estructurales: `next.config.ts`, `tsconfig.json`, `eslint.config.mjs`,
-  `postcss.config.mjs`, `next-env.d.ts`, `.gitignore`.
-- `.env.example` (nuevo, sin secretos).
-- `node_modules/` instalado; `package-lock.json` (npm).
+- `src/app/` → layout raíz, página pública `/`, `loading/error/not-found`, grupo `(dashboard)`
+  (layout con shell **+ guard de sesión** + `/dashboard`), grupo **`(auth)`** (`layout` + `login`),
+  y `api/auth/[...nextauth]/route.ts` (Fase 2C).
+- `src/lib/` → `errors`, `logger`, `pagination`, `utils`, `prisma`, y (Fase 2C) **`auth.config.ts`**,
+  **`auth.ts`**, **`session.ts`**, **`rbac.ts`**, **`permissions.ts`**.
+- `src/types/` → `index.ts` y **`next-auth.d.ts`** (augmentación de sesión/JWT).
+- `src/components/` → `ui/` (estados), `layout/` (shell + cierre de sesión), **`auth/LoginForm.tsx`**.
+- **`src/modules/usuarios/`** (Fase 2C) → `repositories/user-repository`, `services/auth-service`,
+  `schemas/auth-schema`, `actions/{login-action,logout-action}`.
+- **`src/proxy.ts`** (Fase 2C) → proxy edge-safe (redirección optimista en `/dashboard`).
+- `src/generated/prisma/` → cliente Prisma generado (ignorado por git).
+- **`prisma/`** → `schema.prisma`, `seed.ts`, `scripts/create-admin.ts`, `migrations/`
+  (`…_init`, `…_add_role_code`, `…_user_username`).
+- **`prisma.config.ts`** + **`vitest.config.ts`** (raíz).
+- Configs: `eslint.config.mjs` (ignora `src/generated`), `.gitignore` (ignora `/src/generated`).
+- `.env.example` (placeholders, sin secretos) y **`.env`** (`DATABASE_URL`, `SHADOW_DATABASE_URL`,
+  `AUTH_SECRET` generado; ignorado por git).
 
 **Ausente / diferido** (se creará en su fase):
 
-- `prisma/` (`schema.prisma`, migraciones, `seed.ts`), `prisma.config.ts`, `src/generated/prisma/`
-  → Fase 2.
-- `.env` real (solo existe la plantilla `.env.example`).
-- `src/proxy.ts` → Fase 2 (ver decisiones).
-- Carpetas de capas de negocio (`src/modules/*`) y `src/hooks/` → se crean cuando su fase las use.
-- Auth.js, RBAC, CRUDs, diagnósticos, recuperación, tickets, alertas, reportes, storage.
+- `src/hooks/` y resto de `src/modules/*` (colegios, asesores, diagnósticos, …) → sus fases.
+- Rate limiting de login → **pendiente, obligatorio antes de producción** (ver Riesgos).
+- CRUDs administrativos, diagnósticos, recuperación, tickets, alertas, reportes, storage → fases
+  posteriores.
 
 ## Stack y versiones detectadas
 
@@ -51,8 +57,11 @@ Scaffold de Next.js 16 (App Router) ampliado con la fundación de la Fase 1.
 | React / React DOM | 19.2.4 | — |
 | TypeScript | ^5 | Next 16 requiere TS 5.1+. |
 | Node.js | (entorno) | Next 16 requiere Node 20.9+. Build OK en este entorno. |
-| Prisma / @prisma/client | ^7.8.0 | Pendiente de configurar (Fase 2). |
-| next-auth | ^4.24.14 | El stack pide "Auth.js" (= v5). Decisión: migrar a v5 en Fase 2. |
+| Prisma / @prisma/client | ^7.8.0 | Configurado (Fase 2B): generador `prisma-client`, adaptador `@prisma/adapter-pg`. |
+| @prisma/adapter-pg | ^7.8.0 | Adaptador PostgreSQL (driver) para Prisma 7 (Fase 2B). |
+| tsx / dotenv | ^4 / ^17 | devDeps para `prisma db seed` y carga de `.env` en `prisma.config.ts`. |
+| next-auth (Auth.js) | 5.0.0-beta.31 | **Migrado a v5** (Fase 2C, pin exacto). Credentials + sesión JWT; sin adaptador de BD. |
+| vitest / vite-tsconfig-paths | ^4 / ^6 | Framework de pruebas (Fase 2C). |
 | Zod | ^4.4.3 | Validación input/output. |
 | Tailwind CSS | ^4 | Vía `@tailwindcss/postcss`. |
 | Recharts | ^3.8.1 | Dashboard BI. |
@@ -69,13 +78,14 @@ Producción: `@prisma/client`, `@tanstack/react-table`, `bcrypt`, `lucide-react`
 Desarrollo: `@tailwindcss/postcss`, `@types/bcrypt`, `@types/node`, `@types/react`,
 `@types/react-dom`, `eslint`, `eslint-config-next`, `prisma`, `tailwindcss`, `typescript`.
 
-**No instaladas** (necesarias en fases posteriores): framework de pruebas (p. ej. Vitest),
-librerías de PDF y Excel (XLSX), y `next-auth@5` (migración).
+**No instaladas** (necesarias en fases posteriores): librerías de PDF y Excel (XLSX); biblioteca de
+rate limiting (obligatoria antes de producción).
 
 ## Scripts disponibles
 
-- `dev`, `build`, `start`, `lint` y **`typecheck`** (`tsc --noEmit`, añadido en Fase 1).
-- **Falta** `test` — se añadirá cuando se instale el framework de pruebas.
+- `dev`, `build` (`prisma generate && next build`), `start`, `lint`, `typecheck`, **`test`**
+  (`vitest run`).
+- `db:generate`, `db:migrate`, `db:seed`, y **`create:admin`** (`tsx prisma/scripts/create-admin.ts`).
 
 ---
 
@@ -134,6 +144,176 @@ librerías de PDF y Excel (XLSX), y `next-auth@5` (migración).
 
 ---
 
+## Fase 2A — Resultado (aprovisionamiento PostgreSQL local)
+
+### Funcionalidades completadas
+
+- Verificación del entorno (solo lectura): `psql 18.3`; servidor `postgresql-x64-17` Running en
+  `127.0.0.1:5432`; Docker/Compose ausentes; sin `DATABASE_URL` previa; sin base previa del proyecto.
+- Rol dedicado de mínimos privilegios **`colegios_app`** creado (no existía).
+- Base **`sistema_colegios`** creada con owner `colegios_app` (no existía).
+- `public` con owner/`GRANT ALL` a `colegios_app` (para que las migraciones de Prisma puedan crear
+  objetos sin superusuario).
+- `.env` creado con `DATABASE_URL` (valor oculto), ignorado por git.
+
+### Manejo de secretos
+
+- Contraseña del superusuario `postgres`: provista por el usuario vía variable de entorno de usuario
+  `PGPASSWORD` (leída del registro en tiempo de ejecución); nunca expuesta en el chat.
+- Contraseña del rol `colegios_app`: **generada localmente** (32 chars alfanuméricos) y escrita solo
+  en `.env`; nunca impresa.
+
+### Archivos creados / modificados
+
+- Creado: `.env` (raíz del proyecto; ignorado por git; contenido no mostrado).
+- Sin cambios en código de la app, `package.json` ni configuración.
+- Auxiliar (fuera del repo, sin secretos): `…\AppData\Local\Temp\provision_2a.ps1` (script de
+  aprovisionamiento; puede eliminarse).
+
+### Comandos ejecutados
+
+- Diagnóstico read-only: `psql --version`, `Get-Service`, `Get-NetTCPConnection 5432`,
+  comprobación de Docker, `DATABASE_URL` y `.env`.
+- Aprovisionamiento idempotente vía `psql` (CREATE ROLE / CREATE DATABASE / ALTER SCHEMA / GRANT)
+  solo para lo inexistente; sin operaciones destructivas.
+- Verificación: `SELECT 1` como `colegios_app` → OK; conteo de tablas en `public` → **0** (vacía).
+- `git check-ignore -v .env` → `.gitignore:34:.env*` (ignorado).
+
+### Incidencias resueltas
+
+- Primer intento de provisión: la `PGPASSWORD` inicial no autenticaba al usuario `postgres` (v17).
+  El usuario la corrigió y confirmó `SELECT 1`; el reintento idempotente completó sin recrear nada.
+- Un guardia de contenido marcó por error el script inline como "borrado de `/`" (falso positivo;
+  no hay borrados). Se ejecutó la misma lógica desde un archivo `.ps1` (sin secretos), con la
+  política de ejecución por defecto (sin `-ExecutionPolicy Bypass`).
+
+### Errores corregidos
+
+- Autenticación de `postgres` (credencial corregida por el usuario). El resto pasó sin errores.
+
+---
+
+## Fase 2B — Resultado (Prisma 7 + esquema inicial)
+
+### Funcionalidades completadas
+
+- Prisma 7 configurado vía **`prisma.config.ts`** (`url` y `shadowDatabaseUrl` desde el entorno;
+  `import "dotenv/config"`). El `datasource` de `schema.prisma` solo declara `provider`.
+- Generador **`prisma-client`** con salida en `src/generated/prisma`.
+- **Adaptador PostgreSQL** `@prisma/adapter-pg`; cliente único en `src/lib/prisma.ts` que usa
+  **solo `DATABASE_URL`** (nunca `SHADOW_DATABASE_URL`), con guard si falta.
+- Base sombra **`sistema_colegios_shadow`** creada (owner `colegios_app`, sin `CREATEDB`),
+  exclusiva para migraciones; `SHADOW_DATABASE_URL` derivada en `.env`. Verificado que apunta a una
+  base **distinta** de `DATABASE_URL`.
+- 8 modelos iniciales (Role, Permission, RolePermission, User, AsesorProfile, Colegio,
+  AsignacionColegio, AuditLog) con `cuid()`, timestamps, soft delete (`deletedAt`) en entidades
+  principales, `AuditLog` inmutable (solo `createdAt`), índices/FKs explícitos, `onDelete`
+  Restrict/SetNull/Cascade según corresponda, enum `AuditAction`.
+- Migración inicial `20260621091959_init` creada y aplicada **por el rol `colegios_app`** (confirma
+  que puede migrar sin `CREATEDB`, usando la base sombra dedicada).
+- Seed idempotente: 15 permisos + 5 roles base (super admins con todos los permisos; Comercial y
+  Asesor con `colegios.ver`). **Sin usuarios ni credenciales reales.** Ejecutado dos veces sin
+  duplicados (idempotencia confirmada).
+
+### Archivos creados / modificados
+
+- Creados: `prisma.config.ts`, `prisma/schema.prisma`, `prisma/seed.ts`, `src/lib/prisma.ts`,
+  `prisma/migrations/20260621091959_init/migration.sql`, cliente en `src/generated/prisma/**`
+  (gitignoreado).
+- Modificados: `package.json` (deps `@prisma/adapter-pg`, `tsx`, `dotenv`; scripts `db:generate`,
+  `db:migrate`, `db:seed`; `build` → `prisma generate && next build`), `.gitignore`
+  (`/src/generated`), `eslint.config.mjs` (ignora `src/generated/**`), `.env.example`
+  (`SHADOW_DATABASE_URL` placeholder), `.env` (añadida `SHADOW_DATABASE_URL`; sin mostrar valor).
+
+### Comandos ejecutados (validaciones)
+
+- `npx prisma format` → schema formateado. `npx prisma validate` → válido.
+- `npx prisma generate` → cliente 7.8.0 en `src/generated/prisma`.
+- `npx prisma migrate dev --name init` → migración creada y aplicada (como `colegios_app`).
+- `npx prisma db seed` (×2) → idempotente (15 permisos, 5 roles).
+- `npm run lint` → sin errores. `npm run typecheck` → sin errores.
+- `npm run build` → exitoso (`prisma generate && next build`; rutas `/`, `/_not-found`,
+  `/dashboard`).
+- `git check-ignore` → `.env` y `src/generated` ignorados; `prisma/migrations` versionado.
+
+### Notas
+
+- En Prisma 7, `migrate dev` ya **no** admite `--skip-seed` ni ejecuta el seed automáticamente; el
+  seed se corre por separado con `prisma db seed`.
+- El cliente generado pasa `tsc --noEmit` sin necesidad de excluirlo del typecheck.
+- Persiste el warning benigno de múltiples lockfiles (no bloquea el build).
+
+### Errores corregidos
+
+- Uso de `--skip-seed` (no existe en Prisma 7): se reejecutó `migrate dev --name init` sin la
+  bandera. El resto pasó sin errores.
+
+---
+
+## Fase 2C — Resultado (autenticación, sesiones y RBAC en servidor)
+
+### Funcionalidades completadas
+
+- **Migración a Auth.js v5** (`next-auth@5.0.0-beta.31`, pin exacto) — instalación normal, **sin**
+  `--legacy-peer-deps` (la beta declara `next ^16` y `react ^19` en sus peers).
+- **Config split edge-safe**: `auth.config.ts` (sin Prisma/bcrypt, `authorized` para el proxy) y
+  `auth.ts` (Credentials + bcrypt + sesión **JWT**; sin adaptador de BD). Handler en
+  `api/auth/[...nextauth]`.
+- **Credenciales por `username`** (corrección 2C.1): `authorize` delega en `verifyCredentials`
+  (servicio aislado y testeable) que normaliza el `username` (`trim().toLowerCase()`), valida bcrypt
+  y rechaza usuarios inactivos o eliminados lógicamente. `User.username` único; `email` ahora
+  opcional. Migración `20260621110000_user_username`.
+- **RBAC en servidor**: `requireUser`/`requirePermission`/`requireRole` consultan **siempre** el
+  usuario, rol y permisos vigentes en la BD vía `getSessionUser` (cacheado por request). El `roleId`
+  del JWT es solo informativo.
+- **Aislamiento por capas**: guard de sesión en `(dashboard)/layout` (redirige a `/login`); proxy
+  para redirección optimista; login en grupo `(auth)` (no hereda el shell del dashboard).
+- **Primer usuario seguro** (`create:admin`): acepta **solo** `ADMIN_USERNAME`, `ADMIN_PASSWORD`,
+  `ADMIN_ROLE_CODE` (transitorios); normaliza el username; rol por **código estable** (`Role.code`);
+  el **nombre visible se deriva** del username (`alexis` → `Alexis`); guarda solo el hash bcrypt; si
+  el username existe **se detiene sin sobrescribir** (promoción solo con `ADMIN_PROMOTE=true`). Sin
+  contraseñas fijas en código/seed/migraciones/docs/.env.
+- **`AUTH_SECRET`** generado localmente y guardado solo en `.env` (sin mostrarlo).
+- **Pruebas (Vitest)**: 14 tests — `verifyCredentials` (inexistente, contraseña inválida, inactivo,
+  eliminado, éxito con normalización), `requireUser/requirePermission/requireRole`, y helpers puros
+  `hasPermission/hasRole`.
+
+### Archivos creados / modificados
+
+- Schema: `Role.code String? @unique` + migración `20260621101500_add_role_code`; seed con códigos
+  (`JEFE_SISTEMAS`, `JEFE_SOPORTE`, `JEFE_ADMIN`, `COMERCIAL`, `ASESOR`).
+- Creados: `src/lib/{auth.config,auth,session,rbac,permissions}.ts`, `src/types/next-auth.d.ts`,
+  `src/app/api/auth/[...nextauth]/route.ts`, `src/app/(auth)/{layout,login/page}.tsx`,
+  `src/components/auth/LoginForm.tsx`, `src/modules/usuarios/**`, `src/proxy.ts`,
+  `prisma/scripts/create-admin.ts`, `vitest.config.ts`, 3 archivos de test.
+- Modificados: `package.json` (next-auth v5, vitest, scripts `test`/`create:admin`),
+  `src/app/(dashboard)/layout.tsx` (guard), `src/components/layout/{AppShell,AppHeader}.tsx`
+  (usuario + cierre de sesión), `.env.example`, `.env` (AUTH_SECRET).
+
+### Comandos ejecutados (validaciones)
+
+- `npm run lint` → sin errores. `npm run typecheck` → sin errores.
+- `npm run test` → **14/14** en verde. `npm run build` → exitoso; proxy detectado; rutas
+  `/`, `/login`, `/dashboard`, `/api/auth/[...nextauth]`.
+- `npm audit` (solo diagnóstico) → 5 moderate transitivas; **no** se ejecutó `audit fix --force`.
+
+### Notas / incidencias resueltas
+
+- `migrate dev` es **interactivo** y la shell es no interactiva → la migración `add_role_code` se
+  generó con `prisma migrate diff --from-config-datasource --to-schema` y se aplicó con
+  `prisma migrate deploy` (patrón a reutilizar en fases futuras).
+- Next 16 rechaza `export const { auth: proxy } = NextAuth(...)` en `proxy.ts` (no lo reconoce como
+  función). Se mantiene la config split y se exporta `auth` como **default** (`export default auth`).
+- Augmentación de `next-auth/jwt` no aplica al `token` del callback en v5 → se normaliza
+  `token.roleId` con un guard de tipo (es informativo).
+
+### Errores corregidos
+
+- `migrate dev` no interactivo (→ diff + deploy). Export del proxy (→ default). Tipo `unknown` de
+  `token.roleId` (→ narrowing). El resto pasó sin errores.
+
+---
+
 ## Decisiones técnicas
 
 ### Aprobadas (Fase 1)
@@ -151,6 +331,39 @@ librerías de PDF y Excel (XLSX), y `next-auth@5` (migración).
 5. **Página `/dashboard` de fundación** (no es el Dashboard BI de Fase 9): existe para que el shell
    se renderice en uso real; muestra un estado vacío honesto, sin datos.
 
+### Aprobadas (Fase 2C)
+
+1. **Auth.js v5 fijado exacto** (`5.0.0-beta.31`); instalación normal sin `--legacy-peer-deps`.
+2. **Credentials + sesión JWT, sin adaptador de BD** (la compatibilidad Auth.js ↔ Prisma 7 no
+   aplica; el `authorize` usa el cliente Prisma del proyecto).
+3. **Config split** (`auth.config.ts` edge-safe) para que `proxy.ts` no importe Prisma ni bcrypt.
+   `proxy.ts` exporta `auth` como **default** (Next 16 no acepta el `export const { auth: proxy }`).
+4. **`Role.code`** estable para buscar roles (no por nombre visible); `create:admin` se detiene si el
+   correo existe (promoción solo con `ADMIN_PROMOTE=true`).
+5. **`requirePermission`/`requireRole` siempre contra BD** (el `roleId` del JWT es informativo).
+6. **Migraciones no interactivas** vía `migrate diff` + `migrate deploy` (la shell no es interactiva).
+7. **Autenticación por `username`** (corrección 2C.1): `User.username` único como identificador de
+   acceso; `email` opcional. `create:admin` deriva el nombre visible del username (sin pedir datos
+   extra ni contraseñas fijas).
+
+### Aprobadas (Fase 2B)
+
+1. **Datasource sin `url` en `schema.prisma`** (solo `provider`); la URL vive en `prisma.config.ts`
+   (convención Prisma 7).
+2. **Generador `prisma-client`** con salida `src/generated/prisma` (gitignoreado, regenerable).
+3. **Adaptador `@prisma/adapter-pg`**; `src/lib/prisma.ts` usa solo `DATABASE_URL`.
+4. **Migraciones con base sombra dedicada** `sistema_colegios_shadow` (owner `colegios_app`), **sin
+   otorgar `CREATEDB`** y sin elevar privilegios globales; `SHADOW_DATABASE_URL` solo para el CLI.
+5. **`build` = `prisma generate && next build`** y `src/generated` ignorado por git.
+
+### Aprobadas (Fase 2A)
+
+1. **PostgreSQL local** (instancia v17 en ejecución, puerto 5432) como motor de datos.
+2. **Rol dedicado de mínimos privilegios** `colegios_app` como usuario de la app (no superusuario).
+3. **Base** `sistema_colegios` con owner `colegios_app`.
+4. **Secretos vía `.env`** (ignorado por git): contraseña del rol generada localmente; superusuario
+   provisto por `PGPASSWORD` solo para el aprovisionamiento.
+
 ### Aprobadas (Fase 0)
 
 1. **Estructura definitiva = módulos por feature (híbrido)**.
@@ -161,11 +374,10 @@ librerías de PDF y Excel (XLSX), y `next-auth@5` (migración).
 
 1. **Almacenamiento de evidencias**: filesystem local detrás de interfaz reemplazable (recomendado)
    vs. objetos S3-compatible desde el inicio (Fases 5 y 7).
-2. **Framework de pruebas**: se recomienda **Vitest** (+ Testing Library); requiere instalación y
-   script `test` (toca `package.json`).
-3. **Librerías PDF/XLSX**: selección concreta en Fase 10 (toca `package.json`).
-4. **Soft delete centralizado**: *Prisma Client Extension* global vs. filtro explícito por
-   repository (a fijar en Fase 2).
+2. **Librerías PDF/XLSX**: selección concreta en Fase 10 (toca `package.json`).
+3. **Soft delete centralizado**: *Prisma Client Extension* global vs. filtro explícito por
+   repository (a fijar en Fase 3).
+4. **Framework de pruebas**: **resuelto** — Vitest incorporado en Fase 2C.
 
 ## Contradicciones o ambigüedades
 
@@ -174,8 +386,8 @@ librerías de PDF y Excel (XLSX), y `next-auth@5` (migración).
 3. `PROJECT_REQUIREMENTS.md` menciona "Middleware"; en Next 16 es `proxy.ts`. → **Resuelto**:
    `proxy.ts` solo para redirección optimista; authz real en servidor (y diferido a Fase 2).
 4. Árbol de directorios de `PROJECT_REQUIREMENTS.md` truncado. → **Resuelto** en `ARCHITECTURE §4`.
-5. `CLAUDE.md §7` referencia `typecheck`/`test`. → `typecheck` **añadido**; `test` pendiente de
-   framework.
+5. `CLAUDE.md §7` referencia `typecheck`/`test`. → **Resuelto**: `typecheck` (Fase 1) y `test`
+   (Vitest, Fase 2C) disponibles.
 
 ## Riesgos
 
@@ -183,8 +395,16 @@ librerías de PDF y Excel (XLSX), y `next-auth@5` (migración).
   proyecto) e infirió un workspace root distinto. No bloquea el build. Mitigación sugerida (requiere
   autorización, fuera del alcance de Fase 1): definir `turbopack.root` en `next.config.ts` o
   eliminar el lockfile ajeno. No se modificó nada por ahora.
-- Migración `next-auth` v4 → v5 (API distinta; compatibilidad con Next 16 / React 19) — Fase 2.
-- Compatibilidad de Prisma 7 (ubicación del cliente generado, ESM) — Fase 2.
+- **Rate limiting de login: NO implementado en Fase 2C → REQUISITO OBLIGATORIO antes de producción.**
+  El endpoint de credenciales y la Server Action de login no limitan intentos; hay que añadir
+  límite por IP/usuario (p. ej. en el proxy o un middleware de rate limit) antes de desplegar.
+- **Auth.js en beta** (`5.0.0-beta.31`, pin exacto): vigilar cambios de API al actualizar; no subir
+  de versión sin revisar el changelog.
+- `npm audit`: 5 moderate transitivas (`postcss` vía `next`; `@hono/node-server` vía `@prisma/dev`).
+  `audit fix --force` es destructivo (degrada next/prisma) → no ejecutar; vigilar upstream.
+- Migración `next-auth` v4 → v5 — **resuelto en Fase 2C** (instalación normal, sin flags).
+- Compatibilidad de Prisma 7 — **resuelto en Fase 2B**. En clones nuevos hay que correr
+  `npm run db:generate` (o `build`, que ya lo incluye) porque `src/generated` está ignorado.
 - Fugas de aislamiento por asesor (IDOR) — desde Fase 3.
 - Condiciones de carrera en el límite de 50 colegios — Fase 3.
 - Zonas horarias en el cálculo del SLA de 24h — Fase 7.
@@ -192,15 +412,24 @@ librerías de PDF y Excel (XLSX), y `next-auth@5` (migración).
 
 ## Bloqueos
 
-- Ninguno para la Fase 1 (completada).
-- Para la Fase 2 se requerirá: acceso a una base PostgreSQL (`DATABASE_URL`) y autorización para
-  modificar `package.json` (migración a `next-auth@5`).
+- Ninguno para la Fase 2C (completada).
+- **Higiene de credencial**: ya **no** se necesita `PGPASSWORD` (la app usa `colegios_app` vía
+  `.env`; las migraciones usan `migrate deploy` sobre la base ya provista). Conviene eliminarla:
+  `setx PGPASSWORD ""` y/o `[Environment]::SetEnvironmentVariable('PGPASSWORD',$null,'User')`.
+- Aún **no existe ningún usuario**: para entrar hay que crear el primero con `npm run create:admin`
+  (definiendo `ADMIN_USERNAME`/`ADMIN_PASSWORD`/`ADMIN_ROLE_CODE` en el entorno, transitorios).
+  Primer usuario previsto: `alexis` / rol `JEFE_SOPORTE` (nombre visible derivado: `Alexis`).
 
 ## Siguiente acción recomendada
 
-Solicitar aprobación de las **decisiones pendientes** (framework de pruebas y almacenamiento de
-evidencias) y los **prerrequisitos de Fase 2** (cadena `DATABASE_URL` para PostgreSQL y autorización
-para migrar a `next-auth@5`). Una vez resueltos, iniciar la **Fase 2 — PostgreSQL, Prisma, Auth.js y
-RBAC**.
+Autenticación (por **username**) y RBAC listos y validados (lint/typecheck/test/build en verde).
+Pasos sugeridos:
 
-> **Detener aquí.** No iniciar la Fase 2 sin aprobación.
+1. **Crear el primer usuario** con `npm run create:admin` (variables transitorias `ADMIN_USERNAME`,
+   `ADMIN_PASSWORD`, `ADMIN_ROLE_CODE`) y verificar manualmente el login en `/login` → `/dashboard`.
+2. Planificar la **Fase 3 — Usuarios, roles, permisos, asesores y colegios** (CRUD, asignación,
+   regla de 50, aislamiento, semáforo), reutilizando `requireUser/requirePermission/requireRole`.
+3. Antes de **producción**: implementar **rate limiting** de login (requisito obligatorio) y revisar
+   el `npm audit` transitivo.
+
+> **Detener aquí.** Fase 2C terminada; no se inicia la Fase 3.

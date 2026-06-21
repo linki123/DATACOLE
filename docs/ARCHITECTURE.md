@@ -248,7 +248,8 @@ con una sola responsabilidad.
 
 **Identidad y acceso (RBAC):**
 
-- `User` — credenciales (hash bcrypt), datos de perfil, `activo`. Relación N:1 con `Role`.
+- `User` — `username` (identificador de acceso, único), `email` opcional, credenciales (hash
+  bcrypt), nombre visible, `activo`. Relación N:1 con `Role`.
 - `Role` — p. ej. Jefe de Sistemas/Soporte/Administrativo (super admin), Comercial, Asesor.
 - `Permission` — permiso atómico (acción sobre recurso).
 - `RolePermission` — tabla puente N:M `Role`↔`Permission`.
@@ -331,9 +332,10 @@ permiso, asignación colegio activa única).
 - **Decisión Fase 0**: el stack nombra "Auth.js"; el paquete instalado es `next-auth@4.24`. Se
   documenta el **plan de migrar a Auth.js v5 (`next-auth@5`)** en la Fase 2, mejor adaptado a App
   Router/React 19/Next 16. El cambio de dependencia se realiza en Fase 2 (no en Fase 0).
-- **Configuración** centralizada en `src/lib/auth.ts`: provider de **Credentials** (validación con
-  bcrypt contra `User`), estrategia de sesión segura (JWT con cookies `httpOnly`, `secure`,
-  `sameSite=lax`), y exposición del helper de sesión (`auth()` en v5 / `getServerSession` en v4).
+- **Configuración** centralizada en `src/lib/auth.ts`: provider de **Credentials** con
+  identificador de acceso **`username`** (normalizado `trim().toLowerCase()`; `email` opcional),
+  validación con bcrypt contra `User`, estrategia de sesión segura (JWT con cookies `httpOnly`,
+  `secure`, `sameSite=lax`), y exposición del helper de sesión (`auth()` en v5).
 - **Handler** en `src/app/api/auth/[...nextauth]/route.ts`.
 - La sesión transporta `userId` y `roleId`; los permisos efectivos se resuelven en servidor contra
   la BD (no se confía en el cliente).

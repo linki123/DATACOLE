@@ -1,0 +1,163 @@
+// Esquema inicial — Fase 2B. Ver docs/ARCHITECTURE.md §6 (entidades) y §7 (BD).
+// La URL de conexión se configura en prisma.config.ts, no aquí (Prisma 7).
+
+datasource db {
+  provider = "postgresql"
+}
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+enum AuditAction {
+  INSERT
+  UPDATE
+  DELETE
+  SOFT_DELETE
+}
+
+// --- RBAC ---
+
+model Role {
+  id          String    @id @default(cuid())
+  code        String?   @unique // código estable (p. ej. JEFE_SISTEMAS); poblado por el seed
+  name        String    @unique
+  description String?
+  isSystem    Boolean   @default(false)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  deletedAt   DateTime?
+
+  users       User[]
+  permissions RolePermission[]
+
+  @@index([deletedAt])
+}
+
+model Permission {
+  id          String    @id @default(cuid())
+  code        String    @unique
+  description String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  deletedAt   DateTime?
+
+  roles RolePermission[]
+
+  @@index([deletedAt])
+}
+
+model RolePermission {
+  id           String   @id @default(cuid())
+  roleId       String
+  permissionId String
+  createdAt    DateTime @default(now())
+
+  role       Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@unique([roleId, permissionId])
+  @@index([permissionId])
+}
+
+// --- Identidad ---
+
+model User {
+  id           String    @id @default(cuid())
+  username     String    @unique
+  email        String?   @unique
+  passwordHash String
+  name         String
+  isActive     Boolean   @default(true)
+  roleId       String
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+  deletedAt    DateTime?
+
+  role          Role           @relation(fields: [roleId], references: [id], onDelete: Restrict)
+  asesorProfile AsesorProfile?
+  auditLogs     AuditLog[]
+
+  @@index([roleId])
+  @@index([deletedAt])
+}
+
+model AsesorProfile {
+  id          String    @id @default(cuid())
+  userId      String    @unique
+  maxColegios Int       @default(50)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  deletedAt   DateTime?
+
+  user         User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  asignaciones AsignacionColegio[]
+
+  @@index([deletedAt])
+}
+
+// --- Negocio core ---
+
+model Colegio {
+  id                String    @id @default(cuid())
+  nombre            String
+  urlInstancia      String?
+  estado            String? // catálogo configurable EstadoColegio se introduce en una fase posterior
+  contactoPrincipal String?
+  telefono          String?
+  email             String?
+  ciudad            String?
+  distrito          String?
+  observaciones     String?
+  fechaAlta         DateTime  @default(now())
+  activo            Boolean   @default(true)
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+  deletedAt         DateTime?
+
+  asignaciones AsignacionColegio[]
+
+  @@index([activo])
+  @@index([estado])
+  @@index([deletedAt])
+  @@index([nombre])
+}
+
+model AsignacionColegio {
+  id              String    @id @default(cuid())
+  asesorProfileId String
+  colegioId       String
+  activo          Boolean   @default(true)
+  assignedAt      DateTime  @default(now())
+  unassignedAt    DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  deletedAt       DateTime?
+
+  asesorProfile AsesorProfile @relation(fields: [asesorProfileId], references: [id], onDelete: Restrict)
+  colegio       Colegio       @relation(fields: [colegioId], references: [id], onDelete: Restrict)
+
+  @@index([asesorProfileId, activo])
+  @@index([colegioId, activo])
+  @@index([deletedAt])
+}
+
+// --- Auditoría (inmutable: solo createdAt) ---
+
+model AuditLog {
+  id          String      @id @default(cuid())
+  actorUserId String?
+  action      AuditAction
+  entity      String
+  entityId    String?
+  beforeJson  Json?
+  afterJson   Json?
+  createdAt   DateTime    @default(now())
+
+  actor User? @relation(fields: [actorUserId], references: [id], onDelete: SetNull)
+
+  @@index([entity, entityId])
+  @@index([actorUserId])
+  @@index([createdAt])
+}
