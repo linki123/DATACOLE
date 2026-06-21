@@ -97,13 +97,32 @@ model AsesorProfile {
   @@index([deletedAt])
 }
 
+// --- Configuración / catálogos ---
+
+model EstadoColegio {
+  id          String    @id @default(cuid())
+  code        String    @unique // código estable para lógica interna; no cambia al editar el nombre
+  nombre      String
+  descripcion String?
+  orden       Int       @default(0)
+  activo      Boolean   @default(true)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  deletedAt   DateTime?
+
+  colegios Colegio[]
+
+  @@index([activo])
+  @@index([deletedAt])
+}
+
 // --- Negocio core ---
 
 model Colegio {
   id                String    @id @default(cuid())
   nombre            String
   urlInstancia      String?
-  estado            String? // catálogo configurable EstadoColegio se introduce en una fase posterior
+  estadoId          String?
   contactoPrincipal String?
   telefono          String?
   email             String?
@@ -116,10 +135,12 @@ model Colegio {
   updatedAt         DateTime  @updatedAt
   deletedAt         DateTime?
 
+  estado       EstadoColegio?      @relation(fields: [estadoId], references: [id], onDelete: Restrict)
   asignaciones AsignacionColegio[]
 
   @@index([activo])
-  @@index([estado])
+  @@index([estadoId])
+  @@index([ciudad])
   @@index([deletedAt])
   @@index([nombre])
 }

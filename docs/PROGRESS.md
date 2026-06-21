@@ -4,9 +4,9 @@
 
 ## Estado general
 
-- **Estado**: Fase 3A completada (en desarrollo).
-- **Fase actual**: Fase 3A — Usuarios, roles y perfiles de asesor (terminada).
-- **Próxima fase**: Fase 3B — CRUD de colegios (no iniciada).
+- **Estado**: Fase 3B completada (en desarrollo).
+- **Fase actual**: Fase 3B — CRUD de colegios + catálogo `EstadoColegio` (terminada).
+- **Próxima fase**: Fase 3C — Asignación/desasignación de colegios a asesores (no iniciada).
 - **Fecha**: 2026-06-21.
 
 ## Documentos revisados
@@ -25,18 +25,19 @@
 Scaffold de Next.js 16 (App Router) ampliado con la fundación de la Fase 1.
 
 - `src/app/` → layout raíz, página pública `/`, `loading/error/not-found`, grupo `(dashboard)`
-  (layout con shell **+ guard de sesión** + `/dashboard`), grupo **`(auth)`** (`layout` + `login`),
-  y `api/auth/[...nextauth]/route.ts` (Fase 2C).
+  (shell + guard + `/dashboard`, `/usuarios*`, `/colegios*`, `/perfil/seguridad`), grupo `(auth)`
+  (`login`), y `api/auth/[...nextauth]/route.ts`.
 - `src/lib/` → `errors`, `logger`, `pagination`, `utils`, `prisma`, y (Fase 2C) **`auth.config.ts`**,
   **`auth.ts`**, **`session.ts`**, **`rbac.ts`**, **`permissions.ts`**.
 - `src/types/` → `index.ts` y **`next-auth.d.ts`** (augmentación de sesión/JWT).
 - `src/components/` → `ui/` (estados), `layout/` (shell + cierre de sesión), **`auth/LoginForm.tsx`**.
-- **`src/modules/usuarios/`** (Fase 2C) → `repositories/user-repository`, `services/auth-service`,
-  `schemas/auth-schema`, `actions/{login-action,logout-action}`.
+- **`src/modules/`** → `usuarios` (auth + CRUD + perfiles de asesor), `rbac`, `asesores`,
+  `auditoria` (Fase 3A); `colegios` + `configuracion` (`estado-repository`) (Fase 3B).
+- **`src/components/`** → `usuarios/*`, `colegios/*` (formularios y acciones de estado).
 - **`src/proxy.ts`** (Fase 2C) → proxy edge-safe (redirección optimista en `/dashboard`).
 - `src/generated/prisma/` → cliente Prisma generado (ignorado por git).
 - **`prisma/`** → `schema.prisma`, `seed.ts`, `scripts/create-admin.ts`, `migrations/`
-  (`…_init`, `…_add_role_code`, `…_user_username`).
+  (`…_init`, `…_add_role_code`, `…_user_username`, `…_estado_colegio`).
 - **`prisma.config.ts`** + **`vitest.config.ts`** (raíz).
 - Configs: `eslint.config.mjs` (ignora `src/generated`), `.gitignore` (ignora `/src/generated`).
 - `.env.example` (placeholders, sin secretos) y **`.env`** (`DATABASE_URL`, `SHADOW_DATABASE_URL`,
@@ -44,7 +45,8 @@ Scaffold de Next.js 16 (App Router) ampliado con la fundación de la Fase 1.
 
 **Ausente / diferido** (se creará en su fase):
 
-- `src/hooks/` y resto de `src/modules/*` (colegios, asesores, diagnósticos, …) → sus fases.
+- `src/hooks/` y módulos de fases posteriores (diagnósticos, recuperación, contactos, reuniones,
+  tickets, alertas, reportes) → sus fases. Asignación colegio↔asesor → Fase 3C.
 - Rate limiting de login → **pendiente, obligatorio antes de producción** (ver Riesgos).
 - CRUDs administrativos, diagnósticos, recuperación, tickets, alertas, reportes, storage → fases
   posteriores.
@@ -373,6 +375,51 @@ rate limiting (obligatoria antes de producción).
 
 ---
 
+## Fase 3B — Resultado (CRUD de colegios + catálogo de estados)
+
+### Funcionalidades completadas
+
+- **Catálogo `EstadoColegio`** (Opción B): `code` estable y único, `nombre`, `descripcion?`,
+  `orden`, `activo`, timestamps, `deletedAt`. **Reemplazó** el campo libre `Colegio.estado` por
+  `Colegio.estadoId` (FK nullable, `onDelete: Restrict`, índices `estadoId` y `ciudad`).
+- **Seed idempotente** de estados iniciales **provisionales**: `ACTIVO`, `SUSPENDIDO`, `INACTIVO`
+  (no usa niveles de diagnóstico). El seed **no sobrescribe** nombres editados (`update: {}`).
+- **Módulo `colegios`** (`repository/service/schemas/actions/types`) y `configuracion`
+  (`estado-repository`): CRUD con autorización, transacción y auditoría. Soft delete con
+  `deletedAt: null` explícito.
+- **Listado** paginado con **búsqueda por nombre** y **filtros por estado/ciudad/activo**;
+  **creación**, **edición**, **activación/desactivación** y **eliminación lógica**.
+- **Validación en servidor** de `estadoId` (existe y no eliminado); los formularios muestran solo
+  estados activos; el detalle muestra el estado relacionado **aunque luego esté inactivo**. Los
+  nombres de estado **no se hardcodean** en componentes ni servicios.
+- **UI mínima** protegida: `/colegios` (filtros + paginación), `/colegios/nuevo`, `/colegios/[id]`
+  (datos + estado del registro); enlace **"Colegios"** en la cabecera (con `colegios.ver`).
+
+### Permisos por operación
+
+- ver/listar=`colegios.ver`; crear=`colegios.crear`; editar=`colegios.editar`;
+  activar/desactivar y eliminación lógica=`colegios.desactivar` (ya existentes en el seed).
+
+### Archivos creados / modificados
+
+- Creados: `src/modules/colegios/**` (repository, service, schemas, types, 4 actions),
+  `src/modules/configuracion/repositories/estado-repository.ts`,
+  `src/app/(dashboard)/colegios/{page, nuevo/page, [id]/page}.tsx`,
+  `src/components/colegios/{ColegioForm, ColegioStatusActions}.tsx`, test de `colegio-service`,
+  migración `20260621120000_estado_colegio`.
+- Modificados: `prisma/schema.prisma` (EstadoColegio + Colegio.estadoId), `prisma/seed.ts` (estados),
+  `src/components/layout/AppHeader.tsx` (enlace Colegios).
+
+### Comandos ejecutados (validaciones)
+
+- `npx prisma migrate diff` + `migrate deploy` (no interactivo; tabla `Colegio` vacía → seguro; sin
+  `reset`, sin `DROP DATABASE`, como `colegios_app`). `prisma generate`. `prisma db seed`
+  idempotente (16 permisos, 5 roles, 3 estados).
+- `npm run lint`/`typecheck` → sin errores. `npm run test` → **34/34**.
+- `npm run build` → exitoso; rutas `/colegios`, `/colegios/[id]`, `/colegios/nuevo` + proxy.
+
+---
+
 ## Decisiones técnicas
 
 ### Aprobadas (Fase 1)
@@ -389,6 +436,16 @@ rate limiting (obligatoria antes de producción).
    componente separado para permisos insuficientes (403), a conectar en Fase 2.
 5. **Página `/dashboard` de fundación** (no es el Dashboard BI de Fase 9): existe para que el shell
    se renderice en uso real; muestra un estado vacío honesto, sin datos.
+
+### Aprobadas (Fase 3B)
+
+1. **`EstadoColegio` ahora** (Opción B): catálogo con `code` estable; `Colegio.estado` (String)
+   reemplazado por `estadoId` FK (`onDelete: Restrict`, nullable). Sin doble columna (tabla vacía).
+2. **Estados iniciales provisionales** `ACTIVO/SUSPENDIDO/INACTIVO` (no diagnósticos); seed sin
+   sobrescribir nombres (`update: {}`) para permitir edición futura desde Configuración.
+3. **CRUD de `EstadoColegio` diferido** al módulo de Configuración (ver Pendientes — Regla de Oro).
+4. **Validación de `estadoId` en servidor** (existe y no eliminado); formularios muestran solo
+   activos; el detalle muestra el estado relacionado aunque luego esté inactivo.
 
 ### Aprobadas (Fase 3A)
 
@@ -449,7 +506,11 @@ rate limiting (obligatoria antes de producción).
 2. **Librerías PDF/XLSX**: selección concreta en Fase 10 (toca `package.json`).
 3. **Soft delete centralizado**: **resuelto** — filtros explícitos `deletedAt: null` (Fase 3A).
 4. **Framework de pruebas**: **resuelto** — Vitest incorporado en Fase 2C.
-5. **Estado del colegio** (`Colegio.estado` string vs. catálogo `EstadoColegio`): a decidir en 3B.
+5. **Estado del colegio**: **resuelto** en 3B — catálogo `EstadoColegio` (Opción B).
+6. **CRUD de `EstadoColegio` desde la UI — PENDIENTE OBLIGATORIO (Regla de Oro)**: en 3B solo se
+   siembra el catálogo inicial y se usa en selects/filtros; la gestión (crear/editar/activar/
+   eliminar estados, editar nombres) debe implementarse en el **módulo de Configuración** (con un
+   permiso del tipo `estados.gestionar`/`configuracion.gestionar`).
 
 ## Contradicciones o ambigüedades
 
@@ -485,20 +546,22 @@ rate limiting (obligatoria antes de producción).
 
 ## Bloqueos
 
-- Ninguno para la Fase 3A (completada).
+- Ninguno para la Fase 3B (completada).
 - **Higiene de credencial**: ya **no** se necesita `PGPASSWORD`. Conviene eliminarla:
   `setx PGPASSWORD ""` y/o `[Environment]::SetEnvironmentVariable('PGPASSWORD',$null,'User')`.
 - Pruebas de **integración con BD** pendientes: se prepararán con una base dedicada en Fase 3C.
 
 ## Siguiente acción recomendada
 
-Gestión de usuarios/roles/perfiles de asesor lista y validada (lint/typecheck/test/build en verde),
-con `alexis` (JEFE_SOPORTE) operativo. Pasos sugeridos:
+CRUD de colegios + catálogo `EstadoColegio` listo y validado (lint/typecheck/test/build en verde).
+Pasos sugeridos:
 
-1. Verificación manual de la UI: entrar con `alexis`, abrir `/usuarios`, crear/editar usuarios,
-   asignar roles y probar `/perfil/seguridad`.
-2. Planificar la **Fase 3B — CRUD de colegios** (incluida la decisión `Colegio.estado` string vs.
-   catálogo `EstadoColegio`), reutilizando auditoría, soft delete y los helpers de autorización.
-3. Antes de **producción**: implementar **rate limiting** de login (requisito obligatorio).
+1. Verificación manual de la UI: entrar con `alexis`, abrir `/colegios`, crear/editar colegios,
+   filtrar por estado/ciudad/activo y probar activar/desactivar/eliminar.
+2. Planificar la **Fase 3C — Asignación/desasignación de colegios a asesores** (límite de 50
+   transaccional, prevención de duplicados activos, aislamiento por asesor), reutilizando auditoría,
+   soft delete y los helpers de autorización; preparar el **harness de BD de pruebas** (integración).
+3. Pendiente de **Regla de Oro**: CRUD de `EstadoColegio` desde la UI (módulo Configuración).
+4. Antes de **producción**: implementar **rate limiting** de login (requisito obligatorio).
 
-> **Detener aquí.** Fase 3A terminada; no se inician colegios, asignaciones ni fases posteriores.
+> **Detener aquí.** Fase 3B terminada; no se inician asignaciones ni fases posteriores.

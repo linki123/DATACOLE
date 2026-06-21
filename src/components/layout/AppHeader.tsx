@@ -23,6 +23,9 @@ export function AppHeader({ className, user }: AppHeaderProps) {
         <nav className="flex items-center gap-4">
           <span className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">Colegios</span>
           <Link href="/dashboard" className={linkClass}>Panel</Link>
+          {hasPermission(user, "colegios.ver") ? (
+            <Link href="/colegios" className={linkClass}>Colegios</Link>
+          ) : null}
           {hasPermission(user, "usuarios.ver") ? (
             <Link href="/usuarios" className={linkClass}>Usuarios</Link>
           ) : null}

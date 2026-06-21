@@ -43,6 +43,15 @@ type RoleSeed = {
   permissions: typeof ALL | string[];
 };
 
+// Catálogo mínimo y provisional de estados operativos del colegio (NO niveles de
+// diagnóstico). Los nombres pueden editarse luego desde Configuración sin cambiar
+// el code estable. Por eso el seed NO sobrescribe registros existentes (update: {}).
+const ESTADOS_COLEGIO = [
+  { code: "ACTIVO", nombre: "Activo", orden: 1 },
+  { code: "SUSPENDIDO", nombre: "Suspendido", orden: 2 },
+  { code: "INACTIVO", nombre: "Inactivo", orden: 3 },
+];
+
 const ROLES: RoleSeed[] = [
   { code: "JEFE_SISTEMAS", name: "Jefe de Sistemas", description: "Super administrador", permissions: ALL },
   { code: "JEFE_SOPORTE", name: "Jefe de Soporte", description: "Super administrador", permissions: ALL },
@@ -79,7 +88,17 @@ async function main() {
     }
   }
 
-  console.log(`Seed completado: ${PERMISSIONS.length} permisos, ${ROLES.length} roles.`);
+  for (const e of ESTADOS_COLEGIO) {
+    await prisma.estadoColegio.upsert({
+      where: { code: e.code },
+      update: {}, // no sobrescribe nombre/descripcion editados desde Configuración
+      create: { code: e.code, nombre: e.nombre, orden: e.orden },
+    });
+  }
+
+  console.log(
+    `Seed completado: ${PERMISSIONS.length} permisos, ${ROLES.length} roles, ${ESTADOS_COLEGIO.length} estados.`,
+  );
 }
 
 main()
