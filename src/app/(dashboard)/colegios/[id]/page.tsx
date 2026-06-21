@@ -4,6 +4,8 @@ import { notFound, redirect } from "next/navigation";
 import { AccessDenied } from "@/components/ui/AccessDenied";
 import { ColegioForm } from "@/components/colegios/ColegioForm";
 import { ColegioStatusActions } from "@/components/colegios/ColegioStatusActions";
+import { DiagnosticoColegioSection } from "@/components/diagnosticos/DiagnosticoColegioSection";
+import { RecuperacionColegioSection } from "@/components/recuperacion/RecuperacionColegioSection";
 import { NotFoundError } from "@/lib/errors";
 import { hasPermission } from "@/lib/rbac";
 import { getSessionUser } from "@/lib/session";
@@ -92,6 +94,12 @@ export default async function ColegioDetallePage({ params }: { params: Promise<{
           <ColegioStatusActions id={colegio.id} activo={colegio.activo} />
         </section>
       ) : null}
+
+      {hasPermission(user, "diagnosticos.ver") ? (
+        <DiagnosticoColegioSection colegioId={colegio.id} canCrear={hasPermission(user, "diagnosticos.crear")} />
+      ) : null}
+
+      {hasPermission(user, "recuperacion.ver") ? <RecuperacionColegioSection colegioId={colegio.id} /> : null}
     </div>
   );
 }

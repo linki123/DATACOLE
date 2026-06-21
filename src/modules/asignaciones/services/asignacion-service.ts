@@ -128,11 +128,17 @@ export async function unassignColegio(input: { asignacionId: string }): Promise<
   await unassignColegioCore(prisma, { ...input, actorUserId: actor.id });
 }
 
-export async function getCargaAsesores(): Promise<CargaAsesor[]> {
+export const ASESOR_SORT_FIELDS = ["name", "usados"] as const;
+export type AsesorSortField = (typeof ASESOR_SORT_FIELDS)[number];
+
+export async function getCargaAsesores(sort?: {
+  field: AsesorSortField;
+  dir: "asc" | "desc";
+}): Promise<CargaAsesor[]> {
   await requirePermission("asesores.ver");
   const asesores = await asesorRepo.listAsesores();
   const counts = await asignacionRepo.countActivasAgrupadas();
-  return asesores.map((a) => {
+  const rows: CargaAsesor[] = asesores.map((a) => {
     const usados = counts.get(a.id) ?? 0;
     return {
       asesorProfileId: a.id,
@@ -144,6 +150,15 @@ export async function getCargaAsesores(): Promise<CargaAsesor[]> {
       nivel: nivelCarga(usados, a.maxColegios),
     };
   });
+
+  // Orden del lado del servidor (lista acotada); por defecto, por nombre.
+  if (sort) {
+    const mul = sort.dir === "desc" ? -1 : 1;
+    rows.sort((x, y) =>
+      sort.field === "usados" ? (x.usados - y.usados) * mul : x.name.localeCompare(y.name) * mul,
+    );
+  }
+  return rows;
 }
 
 export async function getAsesorConCarga(asesorProfileId: string): Promise<{

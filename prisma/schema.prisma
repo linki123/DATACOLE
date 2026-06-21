@@ -138,6 +138,8 @@ model Colegio {
 
   estado       EstadoColegio?      @relation(fields: [estadoId], references: [id], onDelete: Restrict)
   asignaciones AsignacionColegio[]
+  diagnosticos Diagnostico[]
+  planes       PlanRecuperacion[]
 
   @@index([activo])
   @@index([estadoId])
@@ -184,4 +186,299 @@ model AuditLog {
   @@index([entity, entityId])
   @@index([actorUserId])
   @@index([createdAt])
+}
+
+// =====================================================================
+// Fase 4 — Diagnóstico paramétrico (catálogos configurables + ejecución)
+// =====================================================================
+
+model Calificacion {
+  id        String    @id @default(cuid())
+  code      String    @unique // AD, A, B, C (estable)
+  etiqueta  String
+  valor     Int // valor numérico de la nota (AD=4, A=3, B=2, C=0)
+  orden     Int       @default(0)
+  activo    Boolean   @default(true)
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  @@index([activo])
+  @@index([deletedAt])
+}
+
+model ModuloDiagnostico {
+  id          String    @id @default(cuid())
+  code        String    @unique
+  nombre      String
+  descripcion String?
+  orden       Int       @default(0)
+  activo      Boolean   @default(true)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  deletedAt   DateTime?
+
+  criterios CriterioDiagnostico[]
+
+  @@index([activo])
+  @@index([deletedAt])
+}
+
+model CriterioDiagnostico {
+  id          String    @id @default(cuid())
+  code        String    @unique
+  moduloId    String
+  nombre      String
+  descripcion String?
+  peso        Int       @default(1) // ponderación configurable del criterio
+  orden       Int       @default(0)
+  activo      Boolean   @default(true)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  deletedAt   DateTime?
+
+  modulo ModuloDiagnostico @relation(fields: [moduloId], references: [id], onDelete: Restrict)
+
+  @@index([moduloId])
+  @@index([activo])
+  @@index([deletedAt])
+}
+
+model RangoSalud {
+  id            String    @id @default(cuid())
+  code          String    @unique // EXCELENTE, BUENO, REGULAR, CRITICO
+  nombre        String
+  minPorcentaje Decimal   @db.Decimal(5, 2)
+  maxPorcentaje Decimal   @db.Decimal(5, 2)
+  orden         Int       @default(0)
+  activo        Boolean   @default(true)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  deletedAt     DateTime?
+
+  @@index([activo])
+  @@index([deletedAt])
+}
+
+enum EstadoDiagnostico {
+  BORRADOR
+  FINALIZADO
+}
+
+model Diagnostico {
+  id                  String            @id @default(cuid())
+  colegioId           String
+  creadoPorUserId     String?
+  finalizadoPorUserId String?
+  estado              EstadoDiagnostico @default(BORRADOR)
+  // Snapshots congelados al crear el borrador / al finalizar.
+  escalaSnapshot      Json
+  valorMaximoEscala   Int
+  rangosSnapshot      Json?
+  // Resultado calculado en servidor al finalizar.
+  puntajeObtenido     Float?
+  puntajeMaximo       Float?
+  porcentaje          Decimal?          @db.Decimal(5, 2)
+  nivelCode           String?
+  nivelNombre         String?
+  observaciones       String?
+  finalizadoAt        DateTime?
+  createdAt           DateTime          @default(now())
+  updatedAt           DateTime          @updatedAt
+  deletedAt           DateTime?
+
+  colegio  Colegio              @relation(fields: [colegioId], references: [id], onDelete: Restrict)
+  detalles DiagnosticoDetalle[]
+  planes   PlanRecuperacion[]
+
+  @@index([colegioId])
+  @@index([estado])
+  @@index([deletedAt])
+  @@index([createdAt])
+}
+
+model DiagnosticoDetalle {
+  id                   String   @id @default(cuid())
+  diagnosticoId        String
+  criterioId           String? // referencia informativa al criterio vivo
+  moduloCode           String
+  moduloNombre         String
+  criterioCode         String
+  criterioNombre       String
+  orden                Int      @default(0)
+  pesoCriterio         Int      @default(1)
+  calificacionCode     String? // respuesta seleccionada (editable en borrador)
+  calificacionEtiqueta String? // snapshot al finalizar
+  valorCalificacion    Int? // snapshot al finalizar
+  aporte               Float? // snapshot del aporte ponderado al finalizar
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  diagnostico Diagnostico @relation(fields: [diagnosticoId], references: [id], onDelete: Cascade)
+
+  @@unique([diagnosticoId, criterioCode])
+  @@index([diagnosticoId])
+}
+
+// =====================================================================
+// Fase 5 — Recuperación, inducciones, tareas y evidencias
+// =====================================================================
+
+enum EstadoPlan {
+  ABIERTO
+  EN_PROGRESO
+  CERRADO
+  CANCELADO
+}
+
+model Induccion {
+  id          String    @id @default(cuid())
+  code        String    @unique
+  nombre      String
+  descripcion String?
+  orden       Int       @default(0)
+  activo      Boolean   @default(true)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  deletedAt   DateTime?
+
+  tareas          TareaInduccion[]
+  planInducciones PlanInduccion[]
+
+  @@index([activo])
+  @@index([deletedAt])
+}
+
+model TareaInduccion {
+  id          String    @id @default(cuid())
+  induccionId String
+  titulo      String
+  descripcion String?
+  orden       Int       @default(0)
+  peso        Int       @default(1)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  deletedAt   DateTime?
+
+  induccion Induccion @relation(fields: [induccionId], references: [id], onDelete: Cascade)
+
+  @@index([induccionId])
+  @@index([deletedAt])
+}
+
+model EstadoTarea {
+  id        String    @id @default(cuid())
+  code      String    @unique
+  nombre    String
+  orden     Int       @default(0)
+  activo    Boolean   @default(true)
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  tareas TareaPlan[]
+
+  @@index([activo])
+  @@index([deletedAt])
+}
+
+model PlanRecuperacion {
+  id                String     @id @default(cuid())
+  colegioId         String
+  diagnosticoId     String
+  estado            EstadoPlan @default(ABIERTO)
+  // `vigente` permite un índice único parcial gestionado por Prisma:
+  // un solo plan activo (no cerrado/cancelado/eliminado) por diagnóstico.
+  vigente           Boolean    @default(true)
+  responsableUserId String?
+  objetivo          String?
+  fechaInicio       DateTime   @default(now())
+  fechaObjetivo     DateTime?
+  observaciones     String?
+  progreso          Decimal    @default(0) @db.Decimal(5, 2)
+  cerradoPorUserId  String?
+  cerradoAt         DateTime?
+  canceladoAt       DateTime?
+  createdAt         DateTime   @default(now())
+  updatedAt         DateTime   @updatedAt
+  deletedAt         DateTime?
+
+  colegio     Colegio         @relation(fields: [colegioId], references: [id], onDelete: Restrict)
+  diagnostico Diagnostico     @relation(fields: [diagnosticoId], references: [id], onDelete: Restrict)
+  inducciones PlanInduccion[]
+  evidencias  EvidenciaPlan[]
+
+  @@unique([diagnosticoId], map: "PlanRecuperacion_diagnostico_vigente_unico", where: { vigente: true })
+  @@index([colegioId])
+  @@index([diagnosticoId])
+  @@index([estado])
+  @@index([deletedAt])
+}
+
+model PlanInduccion {
+  id          String    @id @default(cuid())
+  planId      String
+  induccionId String? // referencia informativa al catálogo
+  code        String // snapshot del code de la inducción
+  nombre      String // snapshot del nombre
+  orden       Int       @default(0)
+  peso        Int       @default(1)
+  progreso    Decimal   @default(0) @db.Decimal(5, 2)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  deletedAt   DateTime?
+
+  plan      PlanRecuperacion @relation(fields: [planId], references: [id], onDelete: Cascade)
+  induccion Induccion?       @relation(fields: [induccionId], references: [id], onDelete: SetNull)
+  tareas    TareaPlan[]
+
+  @@index([planId])
+  @@index([deletedAt])
+}
+
+model TareaPlan {
+  id                String    @id @default(cuid())
+  planInduccionId   String
+  estadoTareaId     String?
+  titulo            String
+  descripcion       String?
+  orden             Int       @default(0)
+  peso              Int       @default(1)
+  responsableUserId String?
+  acuerdos          String?
+  proximaAccion     String?
+  proximaFecha      DateTime?
+  avance            Int       @default(0) // 0-100
+  observaciones     String?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+  deletedAt         DateTime?
+
+  planInduccion PlanInduccion   @relation(fields: [planInduccionId], references: [id], onDelete: Cascade)
+  estadoTarea   EstadoTarea?    @relation(fields: [estadoTareaId], references: [id], onDelete: SetNull)
+  evidencias    EvidenciaPlan[]
+
+  @@index([planInduccionId])
+  @@index([estadoTareaId])
+  @@index([deletedAt])
+}
+
+model EvidenciaPlan {
+  id              String    @id @default(cuid())
+  planId          String
+  tareaId         String?
+  nombre          String // nombre original saneado
+  tipoMime        String
+  tamanoBytes     Int
+  storageKey      String    @unique
+  subidoPorUserId String?
+  createdAt       DateTime  @default(now())
+  deletedAt       DateTime?
+
+  plan  PlanRecuperacion @relation(fields: [planId], references: [id], onDelete: Restrict)
+  tarea TareaPlan?       @relation(fields: [tareaId], references: [id], onDelete: SetNull)
+
+  @@index([planId])
+  @@index([tareaId])
+  @@index([deletedAt])
 }

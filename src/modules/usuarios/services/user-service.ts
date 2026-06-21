@@ -38,10 +38,11 @@ async function ensureNotLastSuperAdmin(target: UserDetail, excludeUserId: string
 export async function listUsers(input: {
   filters: UserListFilters;
   pagination: PaginationInput;
+  sort?: import("@/modules/usuarios/repositories/user-repository").UserSort;
 }): Promise<PaginatedResult<UserListItem>> {
   await requirePermission("usuarios.ver");
   const pagination = normalizePagination(input.pagination);
-  const { items, total } = await userRepo.listUsers(input.filters, pagination);
+  const { items, total } = await userRepo.listUsers(input.filters, pagination, undefined, input.sort);
   return buildPaginatedResult(items, total, pagination);
 }
 

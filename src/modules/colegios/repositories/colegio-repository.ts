@@ -1,12 +1,30 @@
 import { prisma } from "@/lib/prisma";
 import type { DbClient } from "@/lib/db";
 import type { PaginationParams } from "@/lib/pagination";
+import type { SortDir } from "@/lib/sort";
 import type {
   ColegioAsignable,
   ColegioDetail,
   ColegioListFilters,
   ColegioListItem,
 } from "@/modules/colegios/types";
+
+export const COLEGIO_SORT_FIELDS = ["nombre", "ciudad", "activo"] as const;
+export type ColegioSortField = (typeof COLEGIO_SORT_FIELDS)[number];
+export type ColegioSort = { field: ColegioSortField; dir: SortDir };
+
+function colegioOrderBy(sort?: ColegioSort) {
+  switch (sort?.field) {
+    case "ciudad":
+      return { ciudad: sort.dir };
+    case "activo":
+      return { activo: sort.dir };
+    case "nombre":
+      return { nombre: sort.dir };
+    default:
+      return { nombre: "asc" as const };
+  }
+}
 
 export type ColegioWriteData = {
   nombre: string;
@@ -128,7 +146,7 @@ export async function listColegios(
   filters: ColegioListFilters,
   pagination: PaginationParams,
   db: DbClient = prisma,
-  opts?: { restrictToAsesorProfileId?: string },
+  opts?: { restrictToAsesorProfileId?: string; sort?: ColegioSort },
 ): Promise<{ items: ColegioListItem[]; total: number }> {
   const where = {
     deletedAt: null,
@@ -152,7 +170,7 @@ export async function listColegios(
         activo: true,
         estado: { select: { code: true, nombre: true } },
       },
-      orderBy: { nombre: "asc" },
+      orderBy: colegioOrderBy(opts?.sort),
       skip: (pagination.page - 1) * pagination.pageSize,
       take: pagination.pageSize,
     }),

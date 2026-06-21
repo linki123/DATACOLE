@@ -4,9 +4,9 @@
 
 ## Estado general
 
-- **Estado**: Fase 3C completada (en desarrollo).
-- **Fase actual**: Fase 3C — Asignación/desasignación de colegios a asesores (terminada).
-- **Próxima fase**: Fase 3D — Interfaces, filtros, paginación y validación integral (no iniciada).
+- **Estado**: **Bloque 4-5 completado** (Fase 4 y Fase 5 terminadas y validadas).
+- **Fase actual**: ninguna en curso.
+- **Próxima fase**: Fase 6 (fuera de alcance del bloque actual; no iniciada).
 - **Fecha**: 2026-06-21.
 
 ## Documentos revisados
@@ -34,7 +34,10 @@ Scaffold de Next.js 16 (App Router) ampliado con la fundación de la Fase 1.
 - **`src/modules/`** → `usuarios`, `rbac`, `asesores`, `auditoria` (Fase 3A); `colegios` +
   `configuracion` (`estado-repository`) (Fase 3B); **`asignaciones`** (service core + `semaforo`)
   (Fase 3C).
-- **`src/components/`** → `usuarios/*`, `colegios/*`, `asignaciones/*` (formularios, semáforo, acciones).
+- **`src/components/`** → `ui/*` (estados + **`DataTable`, `Pagination`, `StatusBadge`, `Alert`,
+  `FormField`, `SubmitButton`, `ConfirmSubmit`** — Fase 3D), `layout/*` (`AppShell`, `AppHeader`,
+  **`MainNav`**), `usuarios/*`, `colegios/*`, `asignaciones/*`, `auth/*`.
+- **`src/lib/`** incluye además **`url.ts`** (`buildListUrl`) y **`sort.ts`** (`parseSort`) (Fase 3D).
 - **`src/test/integration-db.ts`** → harness de integración con guard de nombre de BD.
 - **`src/proxy.ts`** (Fase 2C) → proxy edge-safe (redirección optimista en `/dashboard`).
 - `src/generated/prisma/` → cliente Prisma generado (ignorado por git).
@@ -473,6 +476,190 @@ rate limiting (obligatoria antes de producción).
 
 ---
 
+## Fase 3D — Resultado (interfaces, filtros, paginación y validación integral)
+
+### Componentes creados (reutilizables, sin duplicar estilos/lógica)
+- `components/ui/`: **`DataTable<T>`** (TanStack Table en modo manual; orden por columnas vía URL),
+  **`Pagination`**, **`StatusBadge`**, **`Alert`**, **`FormField`** (+ `fieldControlClass`),
+  **`SubmitButton`** (`useFormStatus`, anti-duplicado), **`ConfirmSubmit`** (confirmación accesible
+  en dos pasos).
+- `components/layout/`: **`MainNav`** (responsive con menú móvil, `aria-current`).
+- Tablas cliente por módulo: `usuarios/UsuariosTable`, `colegios/ColegiosTable`,
+  `asignaciones/AsesoresTable` (definen columnas y reutilizan `DataTable`).
+- `lib/url.ts` (**`buildListUrl`**, puro) y `lib/sort.ts` (**`parseSort`** con lista blanca).
+- Reutilizados: `SemaforoBadge`, `LoadingState`, `EmptyState`, `ErrorState`, `NotFoundState`,
+  `AccessDenied`.
+
+### Páginas modificadas
+- `/usuarios`, `/colegios`, `/asesores`: tablas reutilizables + orden por columnas (URL) +
+  `Pagination` (usuarios/colegios). Filtros en la URL; al cambiar filtros u orden se vuelve a la
+  página 1 y se conserva el orden.
+- `/usuarios/[id]`, `/colegios/[id]`, `/asesores/[id]`, `/perfil/seguridad`, `/login`,
+  `/usuarios/nuevo`, `/colegios/nuevo`: formularios migrados a `FormField`/`SubmitButton`/`Alert`.
+- `(dashboard)/dashboard`: **tarjetas de navegación por permiso** (Usuarios/Colegios/Asesores/Mi
+  seguridad), **sin métricas** (reservadas a Fase 9).
+- `AppHeader` usa `MainNav`. `loading.tsx` añadido en `/usuarios`, `/colegios`, `/asesores`.
+- Acciones destructivas (desactivar usuario/colegio, eliminar lógico, **desasignar**) usan
+  `ConfirmSubmit`. Enlaces cruzados: colegio → asesor actual y **asesor → cada colegio asignado**.
+
+### Backend (aditivo; sin cambiar reglas de 3A–3C)
+- Orden del lado del servidor con **lista blanca estricta**: usuarios (`username`, `name`,
+  `isActive`), colegios (`nombre`, `ciudad`, `activo`), asesores (`name`, `usados`). Valores
+  inválidos → orden por defecto seguro. Búsqueda/filtros/paginación/autorización siguen en servidor.
+
+### Dependencias añadidas (dev)
+- `@testing-library/react`, `@testing-library/jest-dom`, `@testing-library/user-event`, `jsdom`.
+  (TanStack Table ya estaba instalado.)
+
+### Pruebas ejecutadas
+- `npm run lint` → 0 errores (1 aviso del React Compiler sobre `useReactTable`, silenciado).
+- `npm run typecheck` → sin errores.
+- `npm run test` → **64/64** (incluye componentes en jsdom: `StatusBadge`, `SemaforoBadge`,
+  `FormField`, `ConfirmSubmit` dos pasos; y `buildListUrl`/`parseSort`).
+- `npm run test:integration` → **4/4** (sin cambios de reglas).
+- `npm run build` → exitoso (12 rutas + proxy).
+
+### Notas
+- `vitest.config.ts`: `include` ampliado a `.tsx`, `globals: true` (auto-cleanup de Testing
+  Library); los `*.test.tsx` usan `// @vitest-environment jsdom`. `test:integration` separado.
+- `/asesores` no pagina (lista de gestión acotada); ordena en servidor.
+- **Sin migraciones** en esta fase.
+
+---
+
+## Fase 4 — Resultado (diagnóstico paramétrico)
+
+### Modelos nuevos (migración aditiva `20260621140000_diagnostico_recuperacion`, dev + test)
+- Catálogos configurables: `Calificacion` (**`valor`** numérico), `ModuloDiagnostico`,
+  `CriterioDiagnostico` (**`peso`** @default 1), `RangoSalud` (`min/maxPorcentaje` **Decimal(5,2)**).
+- Ejecución/histórico: `Diagnostico` (enum `EstadoDiagnostico` BORRADOR/FINALIZADO, `escalaSnapshot`,
+  `valorMaximoEscala`, `rangosSnapshot`, resultado) y `DiagnosticoDetalle` (snapshot por criterio:
+  módulo/criterio/orden/peso + calificación elegida con etiqueta/valor/aporte al finalizar).
+- La migración incluye también las tablas de Fase 5 (una sola migración aditiva para el bloque).
+
+### Cálculo y rangos (puros, servidor) — `src/modules/diagnosticos/calculo.ts`
+- `aporte_i = (valor_i / valorMáx) * peso_i`; `% = Σaporte / Σpeso * 100`. El **valor máximo** se
+  obtiene de la escala activa (no se hardcodea en 4). Redondeo consistente a 2 decimales.
+- `validarRangos`: cobertura continua 0.00–100.00 sin huecos ni solapes (céntimos enteros).
+  `nivelParaPorcentaje`: redondea a 2 decimales antes de ubicar.
+
+### Snapshot e inmutabilidad
+- Al **crear el borrador** se congela escala completa + módulos/criterios/orden/pesos.
+- Al **finalizar**: se exigen todas las respuestas; se calcula en servidor; se congelan rangos y
+  resultado; el cambio BORRADOR→FINALIZADO usa **actualización condicional** (`updateMany WHERE
+  estado=BORRADOR`) → solo una operación concurrente gana. Finalizado = no editable, no recalculable.
+
+### Configuración (CRUD por interfaz, Regla de Oro) — `configuracion.gestionar`
+- `src/modules/configuracion/{repositories,schemas,services,actions}/diagnostico-config-*`: CRUD de
+  módulos, criterios (con peso), calificaciones (con valor), y **edición en bloque de rangos** con
+  validación de continuidad. Códigos estables (no editables tras crear). Auditoría transaccional.
+
+### Seguridad / aislamiento
+- Helper compartido `src/modules/asesores/isolation.ts`. Un ASESOR solo inicia/edita/finaliza y ve
+  diagnósticos de colegios asignados activamente; autorización en servicios (no solo en páginas).
+  Núcleos `*Core(client, …)` sin auth para pruebas; wrappers públicos con `requirePermission`.
+
+### Permisos nuevos (seed idempotente)
+- `diagnosticos.{ver,crear,editar,finalizar}` (y `recuperacion.*`, `evidencias.gestionar` para
+  Fase 5). ASESOR recibe diagnósticos+recuperación+evidencias; COMERCIAL `*.ver`; super admins ALL.
+- Seed siembra **módulos** (Finanzas, Calificaciones, Asistencia, Aula Virtual, Notificaciones, Web),
+  **calificaciones** (AD=4, A=3, B=2, C=0), **rangos** (90-100 / 75-89.99 / 50-74.99 / 0-49.99) y
+  estados de tarea. **No** se siembran criterios genéricos (se crean desde Configuración).
+
+### UI
+- `/configuracion/diagnostico` (gestión real de escala/módulos/criterios/rangos con validaciones
+  visibles), `/diagnosticos/[id]` (ejecución con progreso, guardar borrador, confirmación al
+  finalizar, detalle inmutable) e integración en el perfil 360 del colegio (historial + iniciar).
+  Tarjeta y enlace de Configuración por permiso. Reutiliza componentes de Fase 3D.
+
+### Pruebas
+- Unitarias `calculo.test.ts` (ponderado, escala≠4, rangos sin huecos/solapados, límites decimales).
+- Integración `diagnostico.integration.test.ts` (snapshot/resultado, ponderado, escala≠4,
+  inmutabilidad, snapshot inmune a cambios de catálogo, incompleto rechazado, **finalización
+  concurrente 1 ok/1 rechazada**, aislamiento de asesor).
+- `lint` 0 errores · `typecheck` ok · `test` **76** · `test:integration` **12** · `build` ok (13 rutas).
+
+### Decisiones (Fase 4)
+- Una migración aditiva combina el bloque 4-5 (Colegio referencia Diagnóstico y Plan).
+- Un solo borrador abierto por colegio (evita duplicados); referencias de actor como `String` userId
+  (sin FK) para no inflar `User` con relaciones inversas — la auditoría es la fuente autoritativa.
+- Un rango nuevo se crea **inactivo**; la continuidad se valida al guardar en bloque.
+
+---
+
+## Fase 5 — Resultado (recuperación, inducciones, tareas y evidencias)
+
+### Modelos (mismas migración aditiva del bloque; ya aplicada a dev + test)
+- `PlanRecuperacion` (enum `EstadoPlan` ABIERTO/EN_PROGRESO/CERRADO/CANCELADO, `vigente`, `progreso`
+  Decimal(5,2), responsable, objetivo, fechas, observaciones, timestamps de cierre/cancelación).
+- Catálogos: `Induccion` + `TareaInduccion` (plantillas), `EstadoTarea`.
+- Instancias: `PlanInduccion` (snapshot de code/nombre + peso + progreso) y `TareaPlan` (peso,
+  estado, responsable, acuerdos, próxima acción/fecha, avance 0-100, observaciones).
+- `EvidenciaPlan`: **solo metadatos** (`storageKey`, `tipoMime`, `tamanoBytes`, nombre saneado);
+  `planId` **obligatorio**, `tareaId` opcional (validada como perteneciente al mismo plan).
+- **Índice único parcial** `PlanRecuperacion_diagnostico_vigente_unico` ON (`diagnosticoId`) WHERE
+  `vigente = true` → un solo plan activo por diagnóstico (gestionado por Prisma).
+
+### Activación del plan
+- Solo desde un diagnóstico **FINALIZADO** con nivel **REGULAR** o **CRITICO**. Comprobación +
+  creación en transacción; duplicados activos bloqueados por el índice parcial (P2002 →
+  mensaje de negocio). Botón "Crear plan" en el diagnóstico finalizado.
+
+### Progreso (servidor)
+- `promedioPonderado` (puro). `PlanInduccion.progreso` = promedio ponderado del avance de sus
+  tareas (por `peso`); `PlanRecuperacion.progreso` = promedio ponderado de sus inducciones. Se
+  **recalcula en la misma transacción** al cambiar avance, crear/editar/eliminar tarea o inducción.
+  El cliente nunca envía el progreso total. Avances validados 0-100.
+
+### Estados (máquina estable, excepción documentada)
+- Transiciones permitidas: ABIERTO→EN_PROGRESO|CANCELADO, EN_PROGRESO→CERRADO|CANCELADO. Sin
+  reaperturas ni cierres/cancelaciones desde estados incompatibles. Cierre/cancelación registran
+  actor, fecha y auditoría, y ponen `vigente=false`. Los catálogos operativos (inducciones, estados
+  de tarea) sí son configurables por interfaz con códigos estables.
+
+### Evidencias (sin binarios en PostgreSQL)
+- `StorageProvider` (`src/lib/storage.ts`) + `LocalStorageProvider` (FS, dev). S3 = contrato (sin
+  SDK). Ruta dedicada **`POST /api/evidencias`** (no se elevó `serverActions.bodySizeLimit`) y
+  **`GET /api/evidencias/[id]`** (descarga protegida con `Content-Disposition`, sin revelar rutas ni
+  `storageKey`). Validación de tamaño/extensión/MIME, nombre saneado, `storageKey` aleatorio.
+  **Compensación**: archivo primero → metadatos; si falla la BD, se borra el archivo; si falla la
+  limpieza, se registra sin exponer rutas. `var/uploads` en `.gitignore`; `.env.example` con
+  `STORAGE_PROVIDER`, `STORAGE_LOCAL_DIR`, `EVIDENCIA_MAX_BYTES`.
+
+### Módulos / arquitectura
+- `src/modules/recuperacion/{progreso,estados,types,repositories,schemas,services,actions}`; núcleos
+  `*Core(client, …)` sin auth (testeables) + wrappers públicos con `requirePermission` + aislamiento.
+- `src/modules/evidencias/{constants,upload-core,repositories,services,actions}` (+ route handlers).
+- `src/modules/configuracion/*recuperacion-config*` (CRUD de inducciones, tareas plantilla y estados).
+- Aislamiento: un ASESOR solo opera planes/tareas/evidencias de colegios asignados, verificado en
+  servicios y en el Route Handler (no solo en páginas).
+
+### UI
+- `/recuperacion/[id]` (datos del plan, transiciones de estado, inducciones+tareas con avance y
+  edición, evidencias por tarea y por plan), sección de recuperación en el perfil 360 del colegio,
+  botón diagnóstico→plan, y `/configuracion/recuperacion` (inducciones + tareas plantilla + estados).
+  Reutiliza componentes de Fase 3D; subida de evidencias por `fetch` a la ruta dedicada.
+
+### Pruebas
+- Unitarias: `promedioPonderado`, máquina de estados, validación de archivos y **compensación** de
+  evidencias (con `StorageProvider`/persistencia simulados).
+- Integración (`sistema_colegios_test`): plan desde diagnóstico REGULAR/CRITICO, rechazo de
+  niveles/borradores, **duplicado y creación concurrente** (1 ok/1 rechazada), progreso ponderado al
+  cambiar avance, máquina de estados, tarea de otro plan rechazada, evidencia solo-metadatos,
+  aislamiento del asesor.
+- **Validaciones del bloque**: `lint` 0 errores · `typecheck` ok · `test` **90** ·
+  `test:integration` **21** · `build` ok (rutas nuevas: `/recuperacion/[id]`,
+  `/configuracion/recuperacion`, `/api/evidencias`, `/api/evidencias/[id]`).
+
+### Decisiones (Fase 5)
+- `PlanInduccion → TareaPlan` (las tareas viven bajo una inducción del plan). Peso por defecto 1 en
+  inducción/tarea. Cierre permitido desde EN_PROGRESO (condición de servicio = transición válida).
+- Subida por ruta dedicada en vez de Server Action (no se eleva el límite global de body).
+- Aviso no fatal de Turbopack en `storage.ts` por el `path.join` con directorio de entorno
+  (dinámico); el build es correcto.
+
+---
+
 ## Decisiones técnicas
 
 ### Aprobadas (Fase 1)
@@ -489,6 +676,19 @@ rate limiting (obligatoria antes de producción).
    componente separado para permisos insuficientes (403), a conectar en Fase 2.
 5. **Página `/dashboard` de fundación** (no es el Dashboard BI de Fase 9): existe para que el shell
    se renderice en uso real; muestra un estado vacío honesto, sin datos.
+
+### Aprobadas (Fase 3D)
+
+1. **TanStack Table en modo manual** (`manualSorting/Pagination/Filtering`): solo columnas,
+   render y encabezados ordenables; búsqueda/filtros/orden/paginación/autorización en el servidor;
+   orden sincronizado con `sort`/`dir` en la URL.
+2. **Orden server-side con lista blanca estricta**; valores inválidos → orden por defecto seguro.
+3. **Confirmación accesible en dos pasos** (`ConfirmSubmit`, sin modal ni dependencias) antes de
+   desactivar / eliminar lógicamente / desasignar.
+4. **Dashboard de navegación** por permisos, sin métricas (BI → Fase 9).
+5. **Pruebas de componentes** con jsdom dentro de `npm run test` (por archivo `.test.tsx`);
+   `test:integration` aparte (PostgreSQL).
+6. **URL como fuente de filtros/orden/página**; cambiar filtros u orden vuelve a la página 1.
 
 ### Aprobadas (Fase 3C)
 
@@ -615,26 +815,33 @@ rate limiting (obligatoria antes de producción).
 
 ## Bloqueos
 
-- Ninguno para la Fase 3C (completada).
-- **Higiene de credencial**: ya **no** se necesita `PGPASSWORD` (la base de pruebas ya fue creada).
-  Conviene eliminarla: `setx PGPASSWORD ""` y/o
-  `[Environment]::SetEnvironmentVariable('PGPASSWORD',$null,'User')`.
+- Ninguno para el bloque 4-5 (completado).
+- **Higiene de credencial**: ya **no** se necesita `PGPASSWORD`. Conviene eliminarla:
+  `setx PGPASSWORD ""` y/o `[Environment]::SetEnvironmentVariable('PGPASSWORD',$null,'User')`.
 - Para correr la integración en una máquina nueva: provisionar `sistema_colegios_test` (requiere
   superusuario una vez) y `migrate deploy` antes de `npm run test:integration`.
 
+## Pendientes (posteriores al bloque 4-5)
+
+- **Fase 6 y siguientes** (fuera de alcance ahora): contactos, reuniones, acuerdos, tickets, SLA,
+  alertas, dashboard BI, reportes PDF/Excel, despliegue.
+- **Regla de Oro pendiente**: CRUD de `EstadoColegio` y **umbrales del semáforo** configurables
+  desde la UI (la configuración de diagnóstico y de recuperación ya es administrable por interfaz).
+- **Evidencias en producción**: implementar `StorageProvider` S3-compatible (instalar SDK) y la
+  depuración física controlada de binarios soft-deleted; aviso no fatal de Turbopack en `storage.ts`.
+- **Pre-producción**: **rate limiting** de login (obligatorio); revisar `npm audit` transitivo;
+  resolver el aviso de múltiples lockfiles si procede.
+
 ## Siguiente acción recomendada
 
-Asignaciones (límite transaccional, unicidad activa, aislamiento) listas y validadas
-(lint/typecheck/test/test:integration/build en verde). Pasos sugeridos:
+Bloque 4-5 completo y validado (lint/typecheck/test **90** + test:integration **21**/build en verde).
+Pasos sugeridos:
 
-1. Verificación manual: entrar con `alexis`, crear un usuario con rol `Asesor`, asignarle colegios
-   desde `/asesores/[id]`, probar el semáforo y el bloqueo de duplicados/límite; iniciar sesión como
-   el asesor y comprobar el aislamiento en `/colegios`.
-2. Planificar la **Fase 3D — Interfaces, filtros, paginación y validación integral** (TanStack Table,
-   filtros globales de servidor, semáforo en tablero, estados de carga/vacío/error en formularios).
-3. Pendientes de **Regla de Oro**: CRUD de `EstadoColegio` y umbrales del semáforo configurables
-   (módulo Configuración).
-4. Antes de **producción**: **rate limiting** de login (obligatorio).
+1. Verificación manual: configurar criterios en `/configuracion/diagnostico`, ejecutar y finalizar un
+   diagnóstico, generar un plan desde un resultado REGULAR/CRITICO, agregar inducciones/tareas, mover
+   el avance y progreso, subir/descargar/eliminar evidencias y comprobar el aislamiento del asesor.
+2. Planificar la **Fase 6** (fuera de alcance del bloque actual).
+3. Atender los pendientes de Regla de Oro y de pre-producción listados arriba.
 
-> **Detener aquí.** Fase 3C terminada; no se inician diagnósticos, recuperación, reuniones, tickets
-> ni reportes.
+> **Detener aquí.** Bloque 4-5 terminado; no se inician las fases 6-10 (contactos, reuniones,
+> acuerdos, tickets, SLA, alertas, dashboard BI, reportes, despliegue).

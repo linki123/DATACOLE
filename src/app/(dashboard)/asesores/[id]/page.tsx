@@ -79,7 +79,11 @@ export default async function AsesorDetallePage({ params }: { params: Promise<{ 
               <tbody>
                 {data.asignados.map((a) => (
                   <tr key={a.asignacionId} className="border-b border-zinc-100 dark:border-zinc-800/60">
-                    <td className="px-4 py-2 font-medium">{a.nombre}</td>
+                    <td className="px-4 py-2 font-medium">
+                      <Link href={`/colegios/${a.colegioId}`} className="text-zinc-700 underline dark:text-zinc-300">
+                        {a.nombre}
+                      </Link>
+                    </td>
                     <td className="px-4 py-2">{a.estado ?? "—"}</td>
                     <td className="px-4 py-2">{a.ciudad ?? "—"}</td>
                     {canManage ? (

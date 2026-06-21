@@ -1,4 +1,4 @@
-import Link from "next/link";
+import { MainNav, type NavItem } from "@/components/layout/MainNav";
 import { logoutAction } from "@/modules/usuarios/actions/logout-action";
 import { hasPermission, type CurrentUser } from "@/lib/rbac";
 import { cn } from "@/lib/utils";
@@ -8,10 +8,17 @@ type AppHeaderProps = {
   user: CurrentUser;
 };
 
-const linkClass = "text-sm text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100";
-
-/** Cabecera del área interna: navegación según permisos + cierre de sesión. */
+/** Cabecera del área interna: navegación responsive según permisos + sesión. */
 export function AppHeader({ className, user }: AppHeaderProps) {
+  const items: NavItem[] = [
+    { href: "/dashboard", label: "Panel" },
+    ...(hasPermission(user, "colegios.ver") ? [{ href: "/colegios", label: "Colegios" }] : []),
+    ...(hasPermission(user, "asesores.ver") ? [{ href: "/asesores", label: "Asesores" }] : []),
+    ...(hasPermission(user, "usuarios.ver") ? [{ href: "/usuarios", label: "Usuarios" }] : []),
+    ...(hasPermission(user, "configuracion.gestionar") ? [{ href: "/configuracion/diagnostico", label: "Configuración" }] : []),
+    { href: "/perfil/seguridad", label: "Mi seguridad" },
+  ];
+
   return (
     <header
       className={cn(
@@ -20,22 +27,9 @@ export function AppHeader({ className, user }: AppHeaderProps) {
       )}
     >
       <div className="mx-auto flex h-14 w-full max-w-7xl items-center justify-between gap-3 px-4 sm:px-6 lg:px-8">
-        <nav className="flex items-center gap-4">
-          <span className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">Colegios</span>
-          <Link href="/dashboard" className={linkClass}>Panel</Link>
-          {hasPermission(user, "colegios.ver") ? (
-            <Link href="/colegios" className={linkClass}>Colegios</Link>
-          ) : null}
-          {hasPermission(user, "asesores.ver") ? (
-            <Link href="/asesores" className={linkClass}>Asesores</Link>
-          ) : null}
-          {hasPermission(user, "usuarios.ver") ? (
-            <Link href="/usuarios" className={linkClass}>Usuarios</Link>
-          ) : null}
-          <Link href="/perfil/seguridad" className={linkClass}>Mi seguridad</Link>
-        </nav>
+        <MainNav items={items} />
         <div className="flex items-center gap-3">
-          <span className="text-sm text-zinc-600 dark:text-zinc-400">{user.name}</span>
+          <span className="hidden text-sm text-zinc-600 sm:inline dark:text-zinc-400">{user.name}</span>
           <form action={logoutAction}>
             <button
               type="submit"

@@ -1,6 +1,9 @@
 "use client";
 
 import { useActionState } from "react";
+import { Alert } from "@/components/ui/Alert";
+import { fieldControlClass } from "@/components/ui/FormField";
+import { SubmitButton } from "@/components/ui/SubmitButton";
 import { assignColegioAction } from "@/modules/asignaciones/actions/assign-colegio";
 import type { ColegioAsignable } from "@/modules/colegios/types";
 import type { ActionResult } from "@/types";
@@ -14,10 +17,7 @@ export function AssignColegioForm({
   colegios: ColegioAsignable[];
   completo: boolean;
 }) {
-  const [state, formAction, isPending] = useActionState<ActionResult | undefined, FormData>(
-    assignColegioAction,
-    undefined,
-  );
+  const [state, formAction] = useActionState<ActionResult | undefined, FormData>(assignColegioAction, undefined);
   const error = state && !state.ok ? state.error.message : undefined;
 
   if (completo) {
@@ -37,28 +37,16 @@ export function AssignColegioForm({
         <input type="hidden" name="asesorProfileId" value={asesorProfileId} />
         <div className="flex flex-col gap-1">
           <label htmlFor="colegioId" className="text-sm font-medium">Colegio disponible</label>
-          <select
-            id="colegioId"
-            name="colegioId"
-            required
-            defaultValue=""
-            className="rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-900"
-          >
+          <select id="colegioId" name="colegioId" required defaultValue="" className={fieldControlClass}>
             <option value="" disabled>Selecciona…</option>
             {colegios.map((c) => (
               <option key={c.id} value={c.id}>{c.nombre}</option>
             ))}
           </select>
         </div>
-        <button
-          type="submit"
-          disabled={isPending}
-          className="rounded-md bg-zinc-900 px-4 py-2 text-sm font-medium text-white hover:bg-zinc-700 disabled:opacity-60 dark:bg-zinc-100 dark:text-zinc-900"
-        >
-          {isPending ? "Asignando…" : "Asignar"}
-        </button>
+        <SubmitButton pendingText="Asignando…">Asignar</SubmitButton>
       </div>
-      {error ? <p role="alert" className="text-sm text-red-600">{error}</p> : null}
+      {error ? <Alert variant="error">{error}</Alert> : null}
     </form>
   );
 }

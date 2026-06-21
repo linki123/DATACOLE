@@ -3,7 +3,25 @@ import type { DbClient } from "@/lib/db";
 import type { CurrentUser } from "@/lib/rbac";
 import { SUPER_ADMIN_PERMISSION } from "@/modules/rbac/constants";
 import type { PaginationParams } from "@/lib/pagination";
+import type { SortDir } from "@/lib/sort";
 import type { UserDetail, UserListFilters, UserListItem } from "@/modules/usuarios/types";
+
+export const USER_SORT_FIELDS = ["username", "name", "isActive"] as const;
+export type UserSortField = (typeof USER_SORT_FIELDS)[number];
+export type UserSort = { field: UserSortField; dir: SortDir };
+
+function userOrderBy(sort?: UserSort) {
+  switch (sort?.field) {
+    case "name":
+      return { name: sort.dir };
+    case "isActive":
+      return { isActive: sort.dir };
+    case "username":
+      return { username: sort.dir };
+    default:
+      return { username: "asc" as const };
+  }
+}
 
 /** Registro mínimo para autenticación por nombre de usuario. */
 export type AuthUserRecord = {
@@ -164,6 +182,7 @@ export async function listUsers(
   filters: UserListFilters,
   pagination: PaginationParams,
   db: DbClient = prisma,
+  sort?: UserSort,
 ): Promise<{ items: UserListItem[]; total: number }> {
   const where = {
     deletedAt: null,
@@ -190,7 +209,7 @@ export async function listUsers(
         isActive: true,
         role: { select: { code: true, name: true } },
       },
-      orderBy: { username: "asc" },
+      orderBy: userOrderBy(sort),
       skip: (pagination.page - 1) * pagination.pageSize,
       take: pagination.pageSize,
     }),

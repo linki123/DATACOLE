@@ -42,7 +42,13 @@ export async function truncateAll(): Promise<void> {
   assertTestDb(url);
   const db = getTestPrisma();
   await db.$executeRawUnsafe(
-    'TRUNCATE TABLE "AuditLog","AsignacionColegio","Colegio","EstadoColegio","AsesorProfile","User","RolePermission","Permission","Role" RESTART IDENTITY CASCADE;',
+    'TRUNCATE TABLE ' +
+      '"EvidenciaPlan","TareaPlan","PlanInduccion","PlanRecuperacion",' +
+      '"DiagnosticoDetalle","Diagnostico",' +
+      '"TareaInduccion","Induccion","EstadoTarea",' +
+      '"CriterioDiagnostico","ModuloDiagnostico","Calificacion","RangoSalud",' +
+      '"AuditLog","AsignacionColegio","Colegio","EstadoColegio","AsesorProfile","User","RolePermission","Permission","Role" ' +
+      'RESTART IDENTITY CASCADE;',
   );
 }
 

@@ -32,6 +32,17 @@ const PERMISSIONS: PermissionSeed[] = [
   { code: "asignaciones.gestionar", description: "Gestionar asignaciones de colegios" },
   { code: "auditoria.ver", description: "Ver auditoría" },
   { code: "configuracion.gestionar", description: "Gestionar configuración del sistema" },
+  // Fase 4 — Diagnóstico
+  { code: "diagnosticos.ver", description: "Ver diagnósticos" },
+  { code: "diagnosticos.crear", description: "Crear diagnósticos (borrador)" },
+  { code: "diagnosticos.editar", description: "Editar respuestas de un diagnóstico en borrador" },
+  { code: "diagnosticos.finalizar", description: "Finalizar diagnósticos" },
+  // Fase 5 — Recuperación / evidencias
+  { code: "recuperacion.ver", description: "Ver planes de recuperación" },
+  { code: "recuperacion.crear", description: "Crear planes de recuperación" },
+  { code: "recuperacion.editar", description: "Editar planes, inducciones y tareas" },
+  { code: "recuperacion.cerrar", description: "Cerrar o cancelar planes de recuperación" },
+  { code: "evidencias.gestionar", description: "Subir y eliminar evidencias" },
 ];
 
 const ALL = "ALL" as const;
@@ -56,8 +67,64 @@ const ROLES: RoleSeed[] = [
   { code: "JEFE_SISTEMAS", name: "Jefe de Sistemas", description: "Super administrador", permissions: ALL },
   { code: "JEFE_SOPORTE", name: "Jefe de Soporte", description: "Super administrador", permissions: ALL },
   { code: "JEFE_ADMIN", name: "Jefe Administrativo", description: "Super administrador", permissions: ALL },
-  { code: "COMERCIAL", name: "Comercial", description: "Acceso comercial", permissions: ["colegios.ver"] },
-  { code: "ASESOR", name: "Asesor", description: "Asesor de colegios asignados", permissions: ["colegios.ver"] },
+  {
+    code: "COMERCIAL",
+    name: "Comercial",
+    description: "Acceso comercial",
+    permissions: ["colegios.ver", "diagnosticos.ver", "recuperacion.ver"],
+  },
+  {
+    code: "ASESOR",
+    name: "Asesor",
+    description: "Asesor de colegios asignados",
+    permissions: [
+      "colegios.ver",
+      "diagnosticos.ver",
+      "diagnosticos.crear",
+      "diagnosticos.editar",
+      "diagnosticos.finalizar",
+      "recuperacion.ver",
+      "recuperacion.crear",
+      "recuperacion.editar",
+      "recuperacion.cerrar",
+      "evidencias.gestionar",
+    ],
+  },
+];
+
+// --- Catálogos de diagnóstico (Fase 4) ---
+// Idempotentes y NO destructivos: `update: {}` para no sobreescribir valores
+// editados luego desde Configuración (Regla de Oro). No se siembran criterios
+// (se crean desde la interfaz) ni inducciones (catálogo operativo vía interfaz).
+const CALIFICACIONES = [
+  { code: "AD", etiqueta: "AD", valor: 4, orden: 1 },
+  { code: "A", etiqueta: "A", valor: 3, orden: 2 },
+  { code: "B", etiqueta: "B", valor: 2, orden: 3 },
+  { code: "C", etiqueta: "C", valor: 0, orden: 4 },
+];
+
+const MODULOS_DIAGNOSTICO = [
+  { code: "FINANZAS", nombre: "Finanzas", orden: 1 },
+  { code: "CALIFICACIONES", nombre: "Calificaciones", orden: 2 },
+  { code: "ASISTENCIA", nombre: "Asistencia", orden: 3 },
+  { code: "AULA_VIRTUAL", nombre: "Aula Virtual", orden: 4 },
+  { code: "NOTIFICACIONES", nombre: "Notificaciones", orden: 5 },
+  { code: "WEB", nombre: "Web", orden: 6 },
+];
+
+// Rangos continuos con dos decimales (sin huecos, cobertura exacta 0-100).
+const RANGOS_SALUD = [
+  { code: "EXCELENTE", nombre: "Excelente", min: "90.00", max: "100.00", orden: 1 },
+  { code: "BUENO", nombre: "Bueno", min: "75.00", max: "89.99", orden: 2 },
+  { code: "REGULAR", nombre: "Regular", min: "50.00", max: "74.99", orden: 3 },
+  { code: "CRITICO", nombre: "Crítico", min: "0.00", max: "49.99", orden: 4 },
+];
+
+// Estados operativos de tarea (catálogo configurable, code estable).
+const ESTADOS_TAREA = [
+  { code: "PENDIENTE", nombre: "Pendiente", orden: 1 },
+  { code: "EN_PROGRESO", nombre: "En progreso", orden: 2 },
+  { code: "COMPLETADA", nombre: "Completada", orden: 3 },
 ];
 
 async function main() {
@@ -96,8 +163,41 @@ async function main() {
     });
   }
 
+  for (const c of CALIFICACIONES) {
+    await prisma.calificacion.upsert({
+      where: { code: c.code },
+      update: {}, // no sobrescribe valores editados desde Configuración
+      create: { code: c.code, etiqueta: c.etiqueta, valor: c.valor, orden: c.orden },
+    });
+  }
+
+  for (const m of MODULOS_DIAGNOSTICO) {
+    await prisma.moduloDiagnostico.upsert({
+      where: { code: m.code },
+      update: {},
+      create: { code: m.code, nombre: m.nombre, orden: m.orden },
+    });
+  }
+
+  for (const r of RANGOS_SALUD) {
+    await prisma.rangoSalud.upsert({
+      where: { code: r.code },
+      update: {},
+      create: { code: r.code, nombre: r.nombre, minPorcentaje: r.min, maxPorcentaje: r.max, orden: r.orden },
+    });
+  }
+
+  for (const e of ESTADOS_TAREA) {
+    await prisma.estadoTarea.upsert({
+      where: { code: e.code },
+      update: {},
+      create: { code: e.code, nombre: e.nombre, orden: e.orden },
+    });
+  }
+
   console.log(
-    `Seed completado: ${PERMISSIONS.length} permisos, ${ROLES.length} roles, ${ESTADOS_COLEGIO.length} estados.`,
+    `Seed completado: ${PERMISSIONS.length} permisos, ${ROLES.length} roles, ${ESTADOS_COLEGIO.length} estados de colegio, ` +
+      `${CALIFICACIONES.length} calificaciones, ${MODULOS_DIAGNOSTICO.length} módulos, ${RANGOS_SALUD.length} rangos, ${ESTADOS_TAREA.length} estados de tarea.`,
   );
 }
 

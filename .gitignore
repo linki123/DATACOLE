@@ -42,3 +42,6 @@ next-env.d.ts
 
 # prisma generated client (se regenera con `npm run db:generate`)
 /src/generated
+
+# evidencias (almacenamiento local de desarrollo; nunca se versiona)
+/var/uploads

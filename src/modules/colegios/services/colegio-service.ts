@@ -39,6 +39,7 @@ async function resolverRestriccionAsesor(actor: CurrentUser): Promise<string | "
 export async function listColegios(input: {
   filters: ColegioListFilters;
   pagination: PaginationInput;
+  sort?: import("@/modules/colegios/repositories/colegio-repository").ColegioSort;
 }): Promise<PaginatedResult<ColegioListItem>> {
   const actor = await requirePermission("colegios.ver");
   const pagination = normalizePagination(input.pagination);
@@ -48,6 +49,7 @@ export async function listColegios(input: {
   }
   const { items, total } = await colegioRepo.listColegios(input.filters, pagination, prisma, {
     restrictToAsesorProfileId: restriccion,
+    sort: input.sort,
   });
   return buildPaginatedResult(items, total, pagination);
 }
