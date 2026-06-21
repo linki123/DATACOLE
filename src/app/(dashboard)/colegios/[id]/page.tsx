@@ -45,6 +45,33 @@ export default async function ColegioDetallePage({ params }: { params: Promise<{
         <Link href="/colegios" className="text-sm text-zinc-600 underline dark:text-zinc-400">Volver</Link>
       </div>
 
+      <section className="flex flex-col gap-2">
+        <h2 className="text-lg font-medium">Asesor asignado</h2>
+        {colegio.asesorActual ? (
+          <p className="text-sm text-zinc-700 dark:text-zinc-300">
+            {colegio.asesorActual.name} <span className="text-zinc-500">@{colegio.asesorActual.username}</span>
+            {hasPermission(user, "asesores.ver") ? (
+              <>
+                {" · "}
+                <Link href={`/asesores/${colegio.asesorActual.asesorProfileId}`} className="underline">
+                  Gestionar asignaciones
+                </Link>
+              </>
+            ) : null}
+          </p>
+        ) : (
+          <p className="text-sm text-zinc-500">
+            Sin asesor asignado.
+            {hasPermission(user, "asignaciones.gestionar") ? (
+              <>
+                {" "}
+                <Link href="/asesores" className="underline">Asignar desde Asesores</Link>.
+              </>
+            ) : null}
+          </p>
+        )}
+      </section>
+
       {canEdit ? (
         <section className="flex flex-col gap-3">
           <h2 className="text-lg font-medium">Datos</h2>

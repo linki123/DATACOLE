@@ -26,6 +26,9 @@ export function AppHeader({ className, user }: AppHeaderProps) {
           {hasPermission(user, "colegios.ver") ? (
             <Link href="/colegios" className={linkClass}>Colegios</Link>
           ) : null}
+          {hasPermission(user, "asesores.ver") ? (
+            <Link href="/asesores" className={linkClass}>Asesores</Link>
+          ) : null}
           {hasPermission(user, "usuarios.ver") ? (
             <Link href="/usuarios" className={linkClass}>Usuarios</Link>
           ) : null}

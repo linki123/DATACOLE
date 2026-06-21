@@ -6,5 +6,7 @@ export default defineConfig({
   test: {
     environment: "node",
     include: ["src/**/*.test.ts"],
+    // Las pruebas de integración (BD real) se ejecutan por separado.
+    exclude: ["**/node_modules/**", "**/dist/**", "**/*.integration.test.ts"],
   },
 });

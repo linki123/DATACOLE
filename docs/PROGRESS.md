@@ -4,9 +4,9 @@
 
 ## Estado general
 
-- **Estado**: Fase 3B completada (en desarrollo).
-- **Fase actual**: Fase 3B — CRUD de colegios + catálogo `EstadoColegio` (terminada).
-- **Próxima fase**: Fase 3C — Asignación/desasignación de colegios a asesores (no iniciada).
+- **Estado**: Fase 3C completada (en desarrollo).
+- **Fase actual**: Fase 3C — Asignación/desasignación de colegios a asesores (terminada).
+- **Próxima fase**: Fase 3D — Interfaces, filtros, paginación y validación integral (no iniciada).
 - **Fecha**: 2026-06-21.
 
 ## Documentos revisados
@@ -25,23 +25,25 @@
 Scaffold de Next.js 16 (App Router) ampliado con la fundación de la Fase 1.
 
 - `src/app/` → layout raíz, página pública `/`, `loading/error/not-found`, grupo `(dashboard)`
-  (shell + guard + `/dashboard`, `/usuarios*`, `/colegios*`, `/perfil/seguridad`), grupo `(auth)`
-  (`login`), y `api/auth/[...nextauth]/route.ts`.
+  (shell + guard + `/dashboard`, `/usuarios*`, `/colegios*`, `/asesores*`, `/perfil/seguridad`),
+  grupo `(auth)` (`login`), y `api/auth/[...nextauth]/route.ts`.
 - `src/lib/` → `errors`, `logger`, `pagination`, `utils`, `prisma`, y (Fase 2C) **`auth.config.ts`**,
   **`auth.ts`**, **`session.ts`**, **`rbac.ts`**, **`permissions.ts`**.
 - `src/types/` → `index.ts` y **`next-auth.d.ts`** (augmentación de sesión/JWT).
 - `src/components/` → `ui/` (estados), `layout/` (shell + cierre de sesión), **`auth/LoginForm.tsx`**.
-- **`src/modules/`** → `usuarios` (auth + CRUD + perfiles de asesor), `rbac`, `asesores`,
-  `auditoria` (Fase 3A); `colegios` + `configuracion` (`estado-repository`) (Fase 3B).
-- **`src/components/`** → `usuarios/*`, `colegios/*` (formularios y acciones de estado).
+- **`src/modules/`** → `usuarios`, `rbac`, `asesores`, `auditoria` (Fase 3A); `colegios` +
+  `configuracion` (`estado-repository`) (Fase 3B); **`asignaciones`** (service core + `semaforo`)
+  (Fase 3C).
+- **`src/components/`** → `usuarios/*`, `colegios/*`, `asignaciones/*` (formularios, semáforo, acciones).
+- **`src/test/integration-db.ts`** → harness de integración con guard de nombre de BD.
 - **`src/proxy.ts`** (Fase 2C) → proxy edge-safe (redirección optimista en `/dashboard`).
 - `src/generated/prisma/` → cliente Prisma generado (ignorado por git).
 - **`prisma/`** → `schema.prisma`, `seed.ts`, `scripts/create-admin.ts`, `migrations/`
-  (`…_init`, `…_add_role_code`, `…_user_username`, `…_estado_colegio`).
-- **`prisma.config.ts`** + **`vitest.config.ts`** (raíz).
+  (`…_init`, `…_add_role_code`, `…_user_username`, `…_estado_colegio`, `…_asignacion_activa_unica`).
+- **`prisma.config.ts`**, **`vitest.config.ts`** y **`vitest.integration.config.ts`** (raíz).
 - Configs: `eslint.config.mjs` (ignora `src/generated`), `.gitignore` (ignora `/src/generated`).
-- `.env.example` (placeholders, sin secretos) y **`.env`** (`DATABASE_URL`, `SHADOW_DATABASE_URL`,
-  `AUTH_SECRET` generado; ignorado por git).
+- `.env.example` (placeholders) y **`.env`** (`DATABASE_URL`, `SHADOW_DATABASE_URL`,
+  **`TEST_DATABASE_URL`**, `AUTH_SECRET`; ignorado por git).
 
 **Ausente / diferido** (se creará en su fase):
 
@@ -420,6 +422,57 @@ rate limiting (obligatoria antes de producción).
 
 ---
 
+## Fase 3C — Resultado (asignación/desasignación de colegios a asesores)
+
+### Funcionalidades completadas
+
+- **Módulo `asignaciones`** (repository/service/types/actions + `semaforo.ts` puro) y extensiones de
+  `asesores` (lista, perfil con rol, perfil activo por usuario, bloqueo de fila) y `colegios`
+  (aislamiento, asesor actual, colegios asignables).
+- **Asignar/desasignar**: la desasignación conserva el historial (`activo=false`, `unassignedAt`,
+  `deletedAt` intacto); segunda desasignación = no-op seguro. Auditoría transaccional en ambas
+  (`INSERT`/`UPDATE`), sin datos sensibles.
+- **Límite por `maxColegios`** (no hardcodeado) y **una sola asignación activa por colegio**.
+- **Carga + semáforo** por asesor (disponible/próximo/completo) y listados de colegios asignados.
+- **Aislamiento del rol ASESOR**: en servidor (repo/servicio), un asesor solo ve/abre sus colegios
+  asignados activamente; perfil eliminado/usuario inactivo/asignación inactiva no dan acceso.
+
+### Diseño anti-condiciones de carrera (implementado y probado)
+
+- **Índice único parcial** `AsignacionColegio_colegio_activa_unica` (`WHERE activo AND deletedAt IS
+  NULL`), modelado en Prisma 7 con `previewFeatures = ["partialIndexes"]` + `@@unique(..., where:)`
+  (SQL verificado). Violación `P2002` → `ConflictError` legible.
+- **Bloqueo de fila** `SELECT … FOR UPDATE` sobre `AsesorProfile` dentro de la transacción
+  (Read Committed por defecto) + `timeout` 10 s. Orden: validar colegio → bloquear perfil →
+  validar usuario/rol/perfil → contar activas → comprobar colegio libre → insertar → auditar → commit.
+- Núcleo `assignColegioCore`/`unassignColegioCore` parametrizado por cliente (testeable contra la BD
+  de pruebas); los wrappers públicos añaden `requirePermission("asignaciones.gestionar")`.
+
+### UI / navegación
+
+- `/asesores` (carga + semáforo) y `/asesores/[id]` (asignar/desasignar) — ubicación única de gestión.
+- `/colegios/[id]` muestra el **asesor actual** (lectura) + enlace a su gestión si hay permiso.
+- Enlace "Asesores" en la cabecera (con `asesores.ver`).
+
+### Base de pruebas e integración
+
+- **`sistema_colegios_test`** (owner `colegios_app`, sin `CREATEDB`), separada de desarrollo y de la
+  sombra; `TEST_DATABASE_URL` en `.env` (placeholder en `.env.example`). Migraciones aplicadas con
+  `migrate deploy`. Harness con **guard obligatorio**: aborta si la base no se llama exactamente
+  `sistema_colegios_test` y nunca limpia si falta `TEST_DATABASE_URL`.
+- `test` = unitarias (mockeadas); `test:integration` = integración real (se omite si no hay
+  `TEST_DATABASE_URL`).
+
+### Comandos ejecutados (validaciones)
+
+- `migrate deploy` (índice parcial; dev y test) + `prisma generate`.
+- `npm run lint`/`typecheck` → sin errores. `npm run test` → **48/48** (unitarias).
+- `npm run test:integration` → **4/4**: dos asesores por un colegio (1 ok / 1 rechazado), dos
+  colegios por el último cupo (1 ok / 1 rechazado), desasignar+reasignar (historial), aislamiento.
+- `npm run build` → exitoso; rutas `/asesores`, `/asesores/[id]` + resto + proxy.
+
+---
+
 ## Decisiones técnicas
 
 ### Aprobadas (Fase 1)
@@ -436,6 +489,20 @@ rate limiting (obligatoria antes de producción).
    componente separado para permisos insuficientes (403), a conectar en Fase 2.
 5. **Página `/dashboard` de fundación** (no es el Dashboard BI de Fase 9): existe para que el shell
    se renderice en uso real; muestra un estado vacío honesto, sin datos.
+
+### Aprobadas (Fase 3C)
+
+1. **Índice único parcial nativo de Prisma 7** (`previewFeatures = ["partialIndexes"]` +
+   `@@unique(..., where:)`) para una asignación activa por colegio (sin SQL desconectado del esquema).
+2. **Bloqueo de fila `FOR UPDATE` + Read Committed** (sin Serializable ni reintentos) para el límite
+   `maxColegios`; `P2002` → `ConflictError`.
+3. **Desasignación conserva historial** (`activo=false`+`unassignedAt`; `deletedAt` intacto; 2.ª =
+   no-op seguro).
+4. **Aislamiento ASESOR en servidor** (repo/servicio), nunca solo en UI.
+5. **Base de pruebas dedicada** `sistema_colegios_test` con guard de nombre; `test:integration`
+   separado de `test`.
+6. **Umbrales del semáforo** (90% / máx.) como función pura — **pendiente** volverlos configurables
+   desde la UI (Configuración).
 
 ### Aprobadas (Fase 3B)
 
@@ -511,6 +578,8 @@ rate limiting (obligatoria antes de producción).
    siembra el catálogo inicial y se usa en selects/filtros; la gestión (crear/editar/activar/
    eliminar estados, editar nombres) debe implementarse en el **módulo de Configuración** (con un
    permiso del tipo `estados.gestionar`/`configuracion.gestionar`).
+7. **Umbrales del semáforo de carga configurables (Regla de Oro)**: hoy son una función pura
+   (90% / máximo); deberán administrarse desde la UI (Configuración) en una fase posterior.
 
 ## Contradicciones o ambigüedades
 
@@ -538,30 +607,34 @@ rate limiting (obligatoria antes de producción).
 - Migración `next-auth` v4 → v5 — **resuelto en Fase 2C** (instalación normal, sin flags).
 - Compatibilidad de Prisma 7 — **resuelto en Fase 2B**. En clones nuevos hay que correr
   `npm run db:generate` (o `build`, que ya lo incluye) porque `src/generated` está ignorado.
-- Fugas de aislamiento por asesor (IDOR) — desde Fase 3C (asignaciones).
-- Condiciones de carrera en el límite de 50 colegios — Fase 3C (validar transaccionalmente).
-- Asignación activa duplicada — Fase 3C (evaluar índice único parcial).
+- Aislamiento por asesor (IDOR), límite 50 y asignación duplicada — **resueltos en Fase 3C**
+  (aislamiento en servidor, bloqueo de fila `FOR UPDATE`, índice único parcial; probados en
+  integración con concurrencia real).
 - Zonas horarias en el cálculo del SLA de 24h — Fase 7.
 - Consultas costosas / N+1 en el Dashboard BI — Fase 9.
 
 ## Bloqueos
 
-- Ninguno para la Fase 3B (completada).
-- **Higiene de credencial**: ya **no** se necesita `PGPASSWORD`. Conviene eliminarla:
-  `setx PGPASSWORD ""` y/o `[Environment]::SetEnvironmentVariable('PGPASSWORD',$null,'User')`.
-- Pruebas de **integración con BD** pendientes: se prepararán con una base dedicada en Fase 3C.
+- Ninguno para la Fase 3C (completada).
+- **Higiene de credencial**: ya **no** se necesita `PGPASSWORD` (la base de pruebas ya fue creada).
+  Conviene eliminarla: `setx PGPASSWORD ""` y/o
+  `[Environment]::SetEnvironmentVariable('PGPASSWORD',$null,'User')`.
+- Para correr la integración en una máquina nueva: provisionar `sistema_colegios_test` (requiere
+  superusuario una vez) y `migrate deploy` antes de `npm run test:integration`.
 
 ## Siguiente acción recomendada
 
-CRUD de colegios + catálogo `EstadoColegio` listo y validado (lint/typecheck/test/build en verde).
-Pasos sugeridos:
+Asignaciones (límite transaccional, unicidad activa, aislamiento) listas y validadas
+(lint/typecheck/test/test:integration/build en verde). Pasos sugeridos:
 
-1. Verificación manual de la UI: entrar con `alexis`, abrir `/colegios`, crear/editar colegios,
-   filtrar por estado/ciudad/activo y probar activar/desactivar/eliminar.
-2. Planificar la **Fase 3C — Asignación/desasignación de colegios a asesores** (límite de 50
-   transaccional, prevención de duplicados activos, aislamiento por asesor), reutilizando auditoría,
-   soft delete y los helpers de autorización; preparar el **harness de BD de pruebas** (integración).
-3. Pendiente de **Regla de Oro**: CRUD de `EstadoColegio` desde la UI (módulo Configuración).
-4. Antes de **producción**: implementar **rate limiting** de login (requisito obligatorio).
+1. Verificación manual: entrar con `alexis`, crear un usuario con rol `Asesor`, asignarle colegios
+   desde `/asesores/[id]`, probar el semáforo y el bloqueo de duplicados/límite; iniciar sesión como
+   el asesor y comprobar el aislamiento en `/colegios`.
+2. Planificar la **Fase 3D — Interfaces, filtros, paginación y validación integral** (TanStack Table,
+   filtros globales de servidor, semáforo en tablero, estados de carga/vacío/error en formularios).
+3. Pendientes de **Regla de Oro**: CRUD de `EstadoColegio` y umbrales del semáforo configurables
+   (módulo Configuración).
+4. Antes de **producción**: **rate limiting** de login (obligatorio).
 
-> **Detener aquí.** Fase 3B terminada; no se inician asignaciones ni fases posteriores.
+> **Detener aquí.** Fase 3C terminada; no se inician diagnósticos, recuperación, reuniones, tickets
+> ni reportes.

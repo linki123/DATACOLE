@@ -51,6 +51,7 @@ function detail(overrides: Partial<ColegioDetail> = {}): ColegioDetail {
     observaciones: null,
     activo: true,
     deletedAt: null,
+    asesorActual: null,
     ...overrides,
   };
 }

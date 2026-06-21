@@ -6,8 +6,9 @@ datasource db {
 }
 
 generator client {
-  provider = "prisma-client"
-  output   = "../src/generated/prisma"
+  provider        = "prisma-client"
+  output          = "../src/generated/prisma"
+  previewFeatures = ["partialIndexes"]
 }
 
 enum AuditAction {
@@ -159,6 +160,8 @@ model AsignacionColegio {
   asesorProfile AsesorProfile @relation(fields: [asesorProfileId], references: [id], onDelete: Restrict)
   colegio       Colegio       @relation(fields: [colegioId], references: [id], onDelete: Restrict)
 
+  // Una sola asignación ACTIVA por colegio (índice único parcial).
+  @@unique([colegioId], map: "AsignacionColegio_colegio_activa_unica", where: { activo: true, deletedAt: null })
   @@index([asesorProfileId, activo])
   @@index([colegioId, activo])
   @@index([deletedAt])

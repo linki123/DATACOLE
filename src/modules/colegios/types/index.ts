@@ -20,7 +20,10 @@ export type ColegioDetail = {
   observaciones: string | null;
   activo: boolean;
   deletedAt: Date | null;
+  asesorActual: { asesorProfileId: string; userId: string; name: string; username: string } | null;
 };
+
+export type ColegioAsignable = { id: string; nombre: string };
 
 export type ColegioListFilters = {
   search?: string;
