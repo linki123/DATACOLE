@@ -1,10 +1,11 @@
 import { prisma } from "@/lib/prisma";
 import { requirePermission } from "@/lib/permissions";
-import { NotFoundError } from "@/lib/errors";
+import { ConflictError, NotFoundError } from "@/lib/errors";
 import type { CurrentUser } from "@/lib/rbac";
 import { getStorageProvider } from "@/lib/storage";
 import { recordAudit } from "@/modules/auditoria/services/audit-service";
 import { resolverRestriccionAsesor } from "@/modules/asesores/isolation";
+import { esTerminal } from "@/modules/tickets/estados";
 import { subirEvidenciaCore, type ArchivoEntrada } from "@/modules/evidencias/upload-core";
 import * as repo from "@/modules/tickets/repositories/ticket-repository";
 
@@ -20,6 +21,8 @@ export async function subirAdjuntoTicket(input: { ticketId: string; file: Archiv
   const restrictToAsesorProfileId = await restriccionDe(actor);
   const ticket = await repo.getEstado(input.ticketId, prisma, { restrictToAsesorProfileId });
   if (!ticket) throw new NotFoundError("El ticket no existe.");
+  // Solo lectura en RESUELTO/CERRADO/CANCELADO: no se adjuntan archivos.
+  if (esTerminal(ticket.estado) || ticket.estado === "RESUELTO") throw new ConflictError("No se pueden adjuntar archivos a un ticket resuelto o cerrado.");
 
   return subirEvidenciaCore(
     getStorageProvider(),

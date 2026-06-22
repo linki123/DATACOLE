@@ -1,5 +1,6 @@
 export type ColegioListItem = {
   id: string;
+  codigo: string | null;
   nombre: string;
   ciudad: string | null;
   activo: boolean;
@@ -8,6 +9,7 @@ export type ColegioListItem = {
 
 export type ColegioDetail = {
   id: string;
+  codigo: string | null;
   nombre: string;
   urlInstancia: string | null;
   estadoId: string | null;

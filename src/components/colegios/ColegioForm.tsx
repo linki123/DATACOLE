@@ -8,6 +8,7 @@ import type { EstadoOption } from "@/modules/configuracion/repositories/estado-r
 import type { ActionResult } from "@/types";
 
 type Defaults = {
+  codigo?: string | null;
   nombre?: string;
   urlInstancia?: string | null;
   estadoId?: string | null;
@@ -40,11 +41,13 @@ export function ColegioForm({ action, estados, id, defaults, extraEstado, submit
     <form action={formAction} className="grid max-w-2xl grid-cols-1 gap-4 sm:grid-cols-2" noValidate>
       {id ? <input type="hidden" name="id" value={id} /> : null}
 
-      <div className="sm:col-span-2">
-        <FormField label="Nombre" name="nombre" error={fe?.nombre?.[0]}>
-          <input id="nombre" name="nombre" type="text" required defaultValue={defaults?.nombre ?? ""} className={fieldControlClass} />
-        </FormField>
-      </div>
+      <FormField label="Código institucional" name="codigo" error={fe?.codigo?.[0]} hint="Identificador estable y único (opcional). Permite reimportar sin duplicar.">
+        <input id="codigo" name="codigo" type="text" defaultValue={defaults?.codigo ?? ""} className={fieldControlClass} />
+      </FormField>
+
+      <FormField label="Nombre" name="nombre" error={fe?.nombre?.[0]}>
+        <input id="nombre" name="nombre" type="text" required defaultValue={defaults?.nombre ?? ""} className={fieldControlClass} />
+      </FormField>
 
       <FormField label="Estado" name="estadoId">
         <select id="estadoId" name="estadoId" defaultValue={defaults?.estadoId ?? ""} className={fieldControlClass}>

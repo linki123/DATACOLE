@@ -37,10 +37,12 @@ export default async function TicketPage({ params }: { params: Promise<{ id: str
   }
 
   const canGestionar = hasPermission(user, "tickets.gestionar");
+  const canAsignar = hasPermission(user, "tickets.asignar");
   const canCerrar = hasPermission(user, "tickets.cerrar");
+  const soloLectura = ticket.estado === "RESUELTO" || ticket.estado === "CERRADO" || ticket.estado === "CANCELADO";
   const [catalogos, usuarios] = await Promise.all([
     getCatalogosTicket(),
-    canGestionar ? getUsuariosAsignables() : Promise.resolve([] as { id: string; name: string }[]),
+    canAsignar ? getUsuariosAsignables() : Promise.resolve([] as { id: string; name: string }[]),
   ]);
 
   return (
@@ -75,10 +77,20 @@ export default async function TicketPage({ params }: { params: Promise<{ id: str
         </section>
       ) : null}
 
-      {canGestionar || canCerrar ? (
+      {canGestionar || canCerrar || canAsignar ? (
         <section className="flex flex-col gap-3">
           <h2 className="text-lg font-medium">Acciones</h2>
-          <TicketAcciones id={ticket.id} estado={ticket.estado} usuarios={usuarios} categorias={catalogos.categorias} prioridades={catalogos.prioridades} canGestionar={canGestionar} canCerrar={canCerrar} />
+          <TicketAcciones
+            id={ticket.id}
+            estado={ticket.estado}
+            asignadoUserId={ticket.asignadoUserId}
+            usuarios={usuarios}
+            categorias={catalogos.categorias}
+            prioridades={catalogos.prioridades}
+            canGestionar={canGestionar}
+            canAsignar={canAsignar}
+            canCerrar={canCerrar}
+          />
         </section>
       ) : null}
 
@@ -97,7 +109,7 @@ export default async function TicketPage({ params }: { params: Promise<{ id: str
             ))}
           </ul>
         )}
-        {canGestionar ? <TicketAdjuntoUploader ticketId={ticket.id} /> : null}
+        {canGestionar && !soloLectura ? <TicketAdjuntoUploader ticketId={ticket.id} /> : null}
       </section>
 
       <section className="flex flex-col gap-3">

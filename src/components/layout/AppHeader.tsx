@@ -13,15 +13,19 @@ type AppHeaderProps = {
 export async function AppHeader({ className, user }: AppHeaderProps) {
   // Contador de no leídas (dinámico, dependiente de `now()`; no se cachea).
   const noLeidas = hasPermission(user, "notificaciones.ver") ? await contarNoLeidas() : 0;
+  // Solo datos serializables (iconKey, no componentes): el mapa de iconos vive en MainNav (cliente).
   const items: NavItem[] = [
-    { href: "/dashboard", label: "Panel" },
-    ...(hasPermission(user, "colegios.ver") ? [{ href: "/colegios", label: "Colegios" }] : []),
-    ...(hasPermission(user, "asesores.ver") ? [{ href: "/asesores", label: "Asesores" }] : []),
-    ...(hasPermission(user, "tickets.ver") ? [{ href: "/tickets", label: "Tickets" }] : []),
-    ...(hasPermission(user, "notificaciones.ver") ? [{ href: "/alertas", label: noLeidas > 0 ? `Alertas (${noLeidas})` : "Alertas" }] : []),
-    ...(hasPermission(user, "usuarios.ver") ? [{ href: "/usuarios", label: "Usuarios" }] : []),
-    ...(hasPermission(user, "configuracion.gestionar") ? [{ href: "/configuracion/diagnostico", label: "Configuración" }] : []),
-    { href: "/perfil/seguridad", label: "Mi seguridad" },
+    { href: "/dashboard", label: "Panel", iconKey: "dashboard" },
+    ...(hasPermission(user, "colegios.ver") ? [{ href: "/colegios", label: "Colegios", iconKey: "colegios" as const }] : []),
+    ...(hasPermission(user, "asesores.ver") ? [{ href: "/asesores", label: "Asesores", iconKey: "asesores" as const }] : []),
+    ...(hasPermission(user, "recuperacion.ver") ? [{ href: "/recuperacion", label: "Recuperación", iconKey: "recuperacion" as const }] : []),
+    ...(hasPermission(user, "tickets.ver") ? [{ href: "/tickets", label: "Tickets", iconKey: "tickets" as const }] : []),
+    ...(hasPermission(user, "reportes.exportar") ? [{ href: "/reportes", label: "Reportes", iconKey: "reportes" as const }] : []),
+    ...(hasPermission(user, "notificaciones.ver") ? [{ href: "/alertas", label: noLeidas > 0 ? `Alertas (${noLeidas})` : "Alertas", iconKey: "alertas" as const }] : []),
+    ...(hasPermission(user, "usuarios.ver") ? [{ href: "/usuarios", label: "Usuarios", iconKey: "usuarios" as const }] : []),
+    ...(hasPermission(user, "configuracion.gestionar") ? [{ href: "/configuracion/diagnostico", label: "Configuración", iconKey: "configuracion" as const }] : []),
+    ...(hasPermission(user, "permisos.gestionar") ? [{ href: "/configuracion/roles", label: "Roles", iconKey: "roles" as const }] : []),
+    { href: "/perfil/seguridad", label: "Mi seguridad", iconKey: "seguridad" },
   ];
 
   return (

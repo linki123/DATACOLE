@@ -18,6 +18,7 @@ import {
   getRangosActivos,
 } from "@/modules/configuracion/repositories/diagnostico-config-repository";
 import * as repo from "@/modules/diagnosticos/repositories/diagnostico-repository";
+import { generarPlanEnTx } from "@/modules/recuperacion/services/plan-service";
 import type { RespuestasInput } from "@/modules/diagnosticos/schemas/diagnostico-schema";
 import type { DiagnosticoDetail, DiagnosticoListItem } from "@/modules/diagnosticos/types";
 
@@ -130,14 +131,14 @@ export async function guardarRespuestasCore(
 export async function finalizarCore(
   client: PrismaClient,
   input: { id: string; finalizadoPorUserId: string | null },
-): Promise<void> {
+): Promise<{ planId: string | null; planCreado: boolean }> {
   const rangos = await getRangosActivos(client);
   const validacionRangos = validarRangos(rangos);
   if (!validacionRangos.ok) {
     throw new ConflictError(`La configuración de rangos de salud es inválida (${validacionRangos.error}). Corrígela antes de finalizar.`);
   }
 
-  await client.$transaction(async (tx) => {
+  return client.$transaction(async (tx) => {
     const diag = await repo.getForFinalize(input.id, tx);
     if (!diag) throw new NotFoundError("El diagnóstico no existe.");
     if (diag.estado !== "BORRADOR") throw new ConflictError("El diagnóstico ya fue finalizado.");
@@ -190,6 +191,17 @@ export async function finalizarCore(
       before: { estado: "BORRADOR" },
       after: { estado: "FINALIZADO", porcentaje: calculo.porcentaje, nivelCode: nivel?.code ?? null },
     });
+
+    // El plan YA existe (se crea al registrar el colegio). Finalizar NO crea un
+    // segundo plan: solo ENLAZA este diagnóstico al plan vigente como seguimiento,
+    // sin tocar el progreso. Si por datos antiguos el colegio no tuviera plan, se crea.
+    const r = await generarPlanEnTx(tx, {
+      colegioId: diag.colegioId,
+      diagnosticoId: input.id,
+      nivelCode: nivel?.code ?? null,
+      actorUserId: input.finalizadoPorUserId,
+    });
+    return { planId: r.planId, planCreado: r.creado };
   }, TX_OPTS);
 }
 
@@ -215,12 +227,12 @@ export async function guardarRespuestas(id: string, input: RespuestasInput): Pro
   await guardarRespuestasCore(prisma, { id, actorUserId: actor.id, respuestas: input.respuestas });
 }
 
-export async function finalizar(id: string): Promise<void> {
+export async function finalizar(id: string): Promise<{ planId: string | null; planCreado: boolean }> {
   const actor = await requirePermission("diagnosticos.finalizar");
   const restrictToAsesorProfileId = await resolverRestriccion(actor);
   const accesible = await repo.getById(id, prisma, { restrictToAsesorProfileId });
   if (!accesible) throw new NotFoundError("El diagnóstico no existe.");
-  await finalizarCore(prisma, { id, finalizadoPorUserId: actor.id });
+  return finalizarCore(prisma, { id, finalizadoPorUserId: actor.id });
 }
 
 export async function getDiagnosticoDetail(id: string): Promise<DiagnosticoDetail> {

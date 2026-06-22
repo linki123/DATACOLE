@@ -27,6 +27,8 @@ vi.mock("@/modules/colegios/repositories/colegio-repository", () => ({
 }));
 vi.mock("@/modules/configuracion/repositories/estado-repository", () => ({ findEstadoById: vi.fn() }));
 vi.mock("@/modules/auditoria/services/audit-service", () => ({ recordAudit: vi.fn() }));
+// El alta del colegio dispara la creación del plan; se aísla del servicio de recuperación.
+vi.mock("@/modules/recuperacion/services/plan-service", () => ({ generarPlanEnTx: vi.fn() }));
 
 const actor: CurrentUser = {
   id: "actor1",
@@ -39,6 +41,7 @@ const actor: CurrentUser = {
 function detail(overrides: Partial<ColegioDetail> = {}): ColegioDetail {
   return {
     id: "c1",
+    codigo: null,
     nombre: "Colegio A",
     urlInstancia: null,
     estadoId: null,

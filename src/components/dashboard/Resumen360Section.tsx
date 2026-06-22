@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { NivelBadge } from "@/components/diagnosticos/NivelBadge";
-import { EstadoPlanBadge, ProgressBar } from "@/components/recuperacion/PlanBadges";
+import { EstadoPlanBadge } from "@/components/recuperacion/PlanBadges";
+import { ProgressStatus } from "@/components/ui/ProgressStatus";
 import { getResumen360 } from "@/modules/dashboard/services/perfil360-service";
 import type { EstadoPlan } from "@/modules/recuperacion/estados";
 
@@ -43,7 +44,7 @@ export async function Resumen360Section({ colegioId }: { colegioId: string }) {
         <Kpi label="Tickets vencidos" value={r.ticketsVencidos} />
         <div className="col-span-2 rounded-lg border border-zinc-200 p-3 dark:border-zinc-800">
           <p className="text-xs uppercase text-zinc-500">Avance del plan</p>
-          {r.planActivo ? <div className="mt-2"><ProgressBar value={r.planActivo.progreso} /></div> : <p className="mt-1 text-sm text-zinc-500">Sin plan activo.</p>}
+          {r.planActivo ? <div className="mt-2"><ProgressStatus progreso={r.planActivo.progreso} /></div> : <p className="mt-1 text-sm text-zinc-500">Sin plan activo.</p>}
         </div>
       </div>
 

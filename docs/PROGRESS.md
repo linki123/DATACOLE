@@ -4,10 +4,12 @@
 
 ## Estado general
 
-- **Estado**: **Bloque 8-9 completado** (Fase 8 y Fase 9 terminadas y validadas).
-- **Fase actual**: ninguna en curso.
-- **Próxima fase**: Fase 10 (reportes PDF/Excel, despliegue) — no iniciada, fuera de alcance.
-- **Fecha**: 2026-06-21.
+- **Estado**: **Completado técnicamente y preparado para despliegue** (Fases 0–10 terminadas y
+  validadas). Distinto de *desplegado en producción* (requiere infraestructura, credenciales y
+  acciones manuales pendientes).
+- **Fase actual**: ninguna. Proyecto cerrado a nivel de código.
+- **Próxima fase**: ninguna planificada. Lo pendiente es operativo/producción (ver matriz al final).
+- **Fecha**: 2026-06-22 (incremento post-Fase 10: matriz de recuperación + reglas de tickets).
 
 ## Documentos revisados
 
@@ -248,7 +250,7 @@ rate limiting (obligatoria antes de producción).
 - En Prisma 7, `migrate dev` ya **no** admite `--skip-seed` ni ejecuta el seed automáticamente; el
   seed se corre por separado con `prisma db seed`.
 - El cliente generado pasa `tsc --noEmit` sin necesidad de excluirlo del typecheck.
-- Persiste el warning benigno de múltiples lockfiles (no bloquea el build).
+- Warning de múltiples lockfiles **resuelto** (2026-06-22) con `turbopack.root` (ver Riesgos).
 
 ### Errores corregidos
 
@@ -908,6 +910,458 @@ rate limiting (obligatoria antes de producción).
 
 ---
 
+## Fase 10 — Resultado (reportes, endurecimiento, producción y cierre)
+
+### Reportes y exportaciones (`src/modules/reportes/*`, `app/api/reportes/[tipo]`)
+- Seis reportes (colegios, diagnósticos, recuperación, CRM, tickets/SLA, ejecutivo) en **PDF**
+  (`pdfkit`) y **XLSX** (`exceljs`), generados en memoria/streaming (sin disco). Ruta Node.js
+  (`runtime = "nodejs"`), autorización `reportes.exportar`, **reutilizan el alcance del dashboard**
+  (aislamiento del asesor; los filtros no amplían), **tope de filas** `REPORTES_MAX_FILAS` (def. 5000,
+  rechazo explícito si se excede), consultas acotadas y nombres de responsables en lote (sin N+1).
+- **Anti-fórmulas Excel** (apóstrofo si la celda empieza por `= + - @`/control, considerando espacios
+  iniciales), nombre de archivo seguro + `Content-Disposition` saneado, y **auditoría** registrada
+  solo tras generar el archivo con éxito. El ejecutivo reutiliza `computeDashboard` (sin duplicar).
+- UI `/reportes` con filtros sincronizados a la URL y descargas PDF/Excel por tipo.
+
+### Cierre de pendientes funcionales
+- **CRUD de EstadoColegio** en `/configuracion/colegios`: `code` estable, editar nombre/descripción/
+  orden/activo, no se puede **eliminar** un estado en uso (desactivar lo conserva en sus colegios y lo
+  oculta para nuevas selecciones), auditoría. Distinto de `Colegio.activo` (habilitación técnica).
+- **Semáforo configurable** (`ConfiguracionSemaforo`, code único `ASESOR_CARGA_DEFAULT`): `nivelCarga`
+  sigue siendo función **pura** que recibe el umbral; validación 1–99; `/configuracion/asesores`.
+
+### Seguridad y endurecimiento (ver `docs/SECURITY.md`)
+- **Rate limiting** respaldado en PostgreSQL (tabla `RateLimit`, incremento atómico `ON CONFLICT`,
+  multi-instancia, clave por **HMAC** con `RATE_LIMIT_KEY_SECRET`) en login (pre-bcrypt, multidimensión
+  IP/usuario/IP+usuario), contraseña, reportes, archivos y jobs; `Retry-After`; IP centralizada
+  (`x-forwarded-for` solo si `TRUST_PROXY_HEADERS`); fallo del limiter degrada abierto + log.
+- **CSP con nonce** en `proxy.ts` (scripts estrictos, sin `unsafe-inline`/`unsafe-eval` en prod;
+  `'unsafe-eval'` solo en dev; `style-src 'unsafe-inline'` documentado por Recharts/Tailwind) +
+  encabezados (`nosniff`, `Referrer-Policy`, `Permissions-Policy`, `X-Frame-Options`, HSTS prod);
+  `force-dynamic` para soportar el nonce; toggle `CSP_REPORT_ONLY` para rollout.
+- **Validación de entorno** segmentada/perezosa (`src/lib/env.ts`) + `npm run check:env`.
+
+### Almacenamiento de producción
+- `S3StorageProvider` bajo el contrato `StorageProvider` (bucket privado, claves aleatorias, prefijo
+  por entorno, validación MIME/extensión/tamaño, `GetObject` en streaming por ruta protegida, errores
+  saneados, cliente simulable en pruebas). Default **local** en desarrollo; S3 solo si
+  `STORAGE_PROVIDER=s3`. **No** se conecta a AWS sin credenciales.
+
+### Producción y despliegue (ver `docs/DEPLOYMENT.md`)
+- `Dockerfile` multi-stage (salida `standalone`, usuario no root, `HEALTHCHECK`), `.dockerignore`,
+  health check `GET /api/health` (200/503, sin secretos), `docker-compose.yml` (solo dev/demo, con
+  migración separada del arranque), scripts `migrate:deploy`/`check:env`/`test:e2e`, y **runbook**
+  (backup → validar → `migrate deploy` → health → rollback). Migración separada del `CMD`; seed no
+  automático. **Sin despliegue real ni recursos creados.**
+
+### Rendimiento (EXPLAIN sobre `sistema_colegios_test`)
+- Verificado que las consultas clave tienen índice de soporte: último diagnóstico (índice compuesto
+  M9), tickets por `fechaLimite`, alertas no leídas (**Index Only Scan**), bucket de rate limit
+  (índice único, usado por el upsert), historial de tickets por `ticketId`. **Sin índices nuevos** en
+  M10 más allá de las tablas de configuración/rate-limit (no redundantes).
+
+### E2E (Playwright) — preparado, no ejecutado
+- `playwright.config.ts`, guard de base obligatorio (`sistema_colegios_e2e`; nunca toca
+  `sistema_colegios`/`_test`/`_shadow`), `E2E_DATABASE_URL`, script `test:e2e` y specs de flujos
+  críticos (login, navegación, exportación, scaffold de creación). **No ejecutado**: el entorno
+  (BD E2E + navegador + app activa) no está disponible aquí; `test:e2e` NO está en la validación
+  obligatoria. (Honesto: escritos ≠ verdes.)
+
+### Migración M10 (`20260621230000_fase10_semaforo_ratelimit`)
+- Aditiva: `ConfiguracionSemaforo` (code único) + `RateLimit` (único `(action,keyHash,windowStart)` +
+  índice `expiresAt`). Aplicada con `migrate deploy` a **desarrollo** y **`sistema_colegios_test`**.
+  Seed extendido (permiso `reportes.exportar` a COMERCIAL/ASESOR/super; `ConfiguracionSemaforo` 90%).
+
+### Validaciones Fase 10
+- `lint` 0 · `typecheck` ok · `test` **135** · `test:integration` **61** · `build` ok · `check:env` ok.
+- Pruebas nuevas: saneo anti-fórmulas + nombre de archivo, generación XLSX (read-back neutralizado),
+  `S3StorageProvider` con cliente simulado, esquemas de semáforo/EstadoColegio, rate limit (atómico,
+  bloqueo, ventanas, concurrencia, login multidimensión), EstadoColegio repo (uso/soft-delete/code
+  estable), reportes repo (alcance, límite→error, agregados sin N+1, SLA excluye cancelados).
+
+### Decisiones (Fase 10)
+- PDF con `pdfkit` (programático, sin navegador headless); XLSX con `exceljs`. S3 con `@aws-sdk/client-s3`
+  **sin** presigner (se conserva la descarga por ruta protegida con `GetObject`). Rate limiting en
+  PostgreSQL (sin Redis). Despliegue base con Docker (provider-agnóstico).
+- Auditoría de exportaciones registrada con acción `INSERT` y entidad `ReporteExportacion` (no se
+  amplía el enum `AuditAction`: evita migración innecesaria).
+
+---
+
+## Incremento post-Fase 10 (2026-06-22) — Matriz de recuperación + reglas de tickets
+
+Recuperación de una función del prototipo + endurecimiento del flujo de tickets. Sin cambios de
+fórmula ni de reglas de negocio ya validadas. Migraciones: ninguna (análisis confirmó que no hace falta).
+
+### Vista consolidada de recuperación (`/recuperacion`)
+- **No existía** una pantalla consolidada (solo `/recuperacion/[id]`). Se añadió la **matriz de
+  seguimiento**: una fila por plan (colegio), columnas = inducciones del catálogo activo, con
+  porcentaje y estado visual por inducción (**No agregada / No iniciada / En progreso / Completada /
+  Vencida**, con texto y % — no depende solo del color), progreso total, responsable, próxima
+  acción/fecha, estado del plan y enlace al detalle.
+- **Reutiliza el progreso PERSISTIDO** por el servidor (`PlanInduccion.progreso` /
+  `PlanRecuperacion.progreso`); no recalcula ni duplica reglas. Repo `listMatrizSeguimiento`
+  (parametrizado por cliente) + servicio `getMatrizRecuperacion`.
+- **Aislamiento del asesor** (solo sus colegios asignados). Filtros del lado del servidor (colegio,
+  asesor, estado del plan, avance, inducción, próxima fecha, atrasados) + búsqueda, orden y
+  paginación sincronizados con la URL. **Responsive**: matriz en escritorio, tarjetas en móvil.
+- Acceso: nav «Recuperación» (`recuperacion.ver`), tarjeta del dashboard y enlace «Ver en matriz»
+  desde la ficha 360. El detalle `/recuperacion/[id]` se revisó: ya cubre agregar inducción, tareas,
+  avance, responsable, acuerdos, próxima acción/fecha, evidencias y progreso (sin huecos).
+
+### Reglas de asignación/edición de tickets por rol
+- **Roles**: soporte/asesor = `ASESOR`; jefatura = super-admins (`JEFE_SISTEMAS`/`JEFE_SOPORTE`/
+  `JEFE_ADMIN`). Nuevo permiso **`tickets.asignar`** (solo jefatura, vía ALL). Se **retiró
+  `tickets.cerrar` al ASESOR** (cierre/reapertura/cancelación pasan a ser de jefatura). El seed ahora
+  **poda** los permisos de los roles del sistema (matriz autoritativa) — reseed idempotente aplicado
+  a desarrollo.
+- **Tomar ticket** (autoasignación): `tickets.gestionar`; asigna SIEMPRE al usuario autenticado
+  (no se acepta otro id). **Seguro ante concurrencia** (actualización condicional `WHERE estado=ABIERTO
+  AND asignadoUserId IS NULL`): solo uno gana; el segundo recibe un mensaje de negocio. **Idempotente**
+  si ya es suyo. Soporte **no** ve selector de responsables, no reasigna ni toma tickets ajenos.
+- **Asignar/reasignar/retirar** a otros: solo `tickets.asignar`. El responsable debe ser un usuario
+  **activo, no eliminado y con rol autorizado** (`tickets.gestionar`); se rechaza lo demás. Selector
+  poblado solo con responsables válidos.
+- **RESUELTO/CERRADO en solo lectura**: se bloquea comentar, cambiar prioridad/categoría y adjuntar
+  (en el servicio y en `adjunto-service`). **Reapertura** (`tickets.cerrar`, jefatura) exige **motivo**,
+  pasa `RESUELTO → EN_PROGRESO`, registra evento `REAPERTURA` (con motivo) y auditoría. `CERRADO`/
+  `CANCELADO` siguen siendo terminales.
+- Toda asignación/reasignación/retiro genera **evento `TicketEvento` + auditoría transaccional**
+  (actor, responsable anterior y nuevo). **Panel de jefatura** en `/tickets`: accesos rápidos «Sin
+  asignar» y «Resueltos por cerrar» + filtro por responsable (solo con `tickets.asignar`).
+- Autorización aplicada en **servicios** (cores + wrappers), **Route Handlers**, **repositorios**
+  (alcance) y **UI**; se mantiene el aislamiento por colegio.
+
+### Validaciones del incremento
+- `lint` 0 · `typecheck` ok · `test` **140** · `test:integration` **73** · `build` ok.
+- Pruebas nuevas: estado visual de la matriz (no agregada/no iniciada/en progreso/completada/vencida);
+  matriz (reúso de progreso persistido, aislamiento, filtros, atrasados); tickets (tomar,
+  idempotencia, ya asignado a otro, **concurrencia: solo uno gana**, jefatura asigna y rechaza
+  inactivo/no autorizado, retirar, RESUELTO solo lectura, reapertura con motivo + evento).
+
+---
+
+## Incremento post-Fase 10 (2026-06-22) — Mejora visual + restricción de inducciones
+
+Mejora visual integral (sin recargar la interfaz ni cambiar reglas de negocio) + endurecimiento de la
+administración de inducciones. Sin migraciones de modelo (solo un permiso nuevo, sembrado).
+
+### Sistema visual semántico y reutilizable
+- **Lógica pura de progreso** `src/lib/progress.ts` (umbrales: 0% gris "No iniciada"; 1–49% rojo
+  "Avance bajo"; 50–99% ámbar "En progreso"; 100% verde "Completada"; **vencida → rojo "Vencida"**,
+  precede al porcentaje). El porcentaje SIEMPRE viene del servidor; el componente solo presenta.
+- **Componentes** (Tailwind + `lucide-react`, ya instalado): `ProgressStatus` (barra + % + estado +
+  icono + color, variantes full/compact, `aria-label`, **no depende solo del color**), `StatCard`,
+  `SectionCard`, `PageHeader`, `Breadcrumbs`, `DeadlineBadge`, y se reutiliza `EmptyState`/`StatusBadge`.
+- **Aplicado**: matriz `/recuperacion` (StatCards: planes activos/atrasados/inducciones completadas/
+  tareas vencidas/progreso promedio; `ProgressStatus` por celda y por plan; `EmptyState`; `PageHeader`),
+  detalle `/recuperacion/[id]` (cabecera con migas + StatCards, inducciones como tarjetas con
+  `ProgressStatus` + conteo de tareas + `DeadlineBadge`), perfil 360 (avance con `ProgressStatus`) y
+  **navegación** (iconos por módulo + estado activo más visible). `matriz.ts` delega en `progress.ts`
+  para mantener un único origen de los umbrales.
+- *Criterio de fidelidad*: `ProgressStatus` se usa donde el % representa COMPLETITUD (inducciones,
+  tareas, plan). Para puntajes de diagnóstico (escala AD/A/B/C, niveles) y carga de asesores
+  (semáforo disponible/próximo/completo) se conservan sus insignias semánticas existentes (ya con
+  texto + color), porque los umbrales de progreso no aplican a esas escalas.
+
+### Restricción de administración de inducciones (servidor)
+- **Plantillas** (`/configuracion/recuperacion`): ya estaban reservadas a `configuracion.gestionar`
+  (super-admin) con borrado lógico + auditoría → confirmado, sin cambios. El ASESOR nunca las toca.
+- **Nuevo permiso `recuperacion.estructura`** (jefatura/super-admin; NO ASESOR) para la ESTRUCTURA de
+  un plan: `crearTarea` (tarea manual), `actualizarTarea` (título/peso/orden), `quitarTarea`,
+  `quitarInduccion`. El ASESOR conserva `recuperacion.editar` para la EJECUCIÓN: nuevo
+  `actualizarTareaOperativa` (estado, responsable, acuerdos, próxima acción/fecha, observaciones),
+  `cambiarAvance`, datos del plan y evidencias.
+- **Incorporar una inducción oficial** al plan (`agregarInduccion`) permanece bajo `recuperacion.editar`
+  (vía fallback sancionado: el asesor solo elige una **plantilla activa** y el sistema **copia** sus
+  tareas; no puede escribir nombres ni alterar la estructura). Las instancias del plan son snapshots
+  independientes: **cambiar plantillas no altera planes ya creados**.
+- Eliminación = **borrado lógico** con auditoría (no físico); solo jefatura. UI: el asesor ve solo
+  acciones operativas (sin «Agregar/Eliminar tarea», «Quitar inducción» ni edición de título/peso);
+  la seguridad real está en el servidor (no solo en ocultar botones).
+
+### Pruebas del incremento
+- `lint` 0 · `typecheck` ok · `test` **160** · `test:integration` **74** · `build` ok · seed `42` permisos.
+- Nuevas: umbrales de `estadoProgreso` (color/estado por %, **vencida prevalece**, etiqueta textual);
+  render accesible de `ProgressStatus` (texto + % + `progressbar`/aria, no solo color); **gate de
+  permisos** (estructura exige `recuperacion.estructura`; operativo/avance/incorporar exigen
+  `recuperacion.editar`); matriz y detalle muestran **el mismo progreso** persistido.
+
+---
+
+## Incremento post-Fase 10 (2026-06-22) — Generación automática de planes de recuperación
+
+Corrección del flujo de negocio: el asesor ya **no** genera el plan ni agrega inducciones; el plan se
+crea **automáticamente** al finalizar el diagnóstico. Sin cambiar las fórmulas de progreso.
+
+### Generación automática + un plan activo por COLEGIO
+- Al finalizar un diagnóstico con nivel **REGULAR/CRÍTICO**, `finalizarCore` crea el plan **dentro de
+  la misma transacción** (`generarPlanEnTx`). `BUENO`/`EXCELENTE` no generan plan. Se eliminó el botón
+  manual «Generar plan» y `recuperacion.crear` del ASESOR; la ficha del diagnóstico muestra
+  «Plan de recuperación creado automáticamente» + enlace al detalle.
+- **Garantía DB**: nuevo índice único parcial `PlanRecuperacion_colegio_vigente_unico` (un solo plan
+  vigente por colegio). El plan pertenece al colegio; cada colegio mantiene su progreso independiente.
+- **Seguimiento**: si el colegio ya tiene plan activo y se finaliza otro diagnóstico REGULAR/CRÍTICO,
+  **no** se crea un segundo plan; se conserva el existente y se registra auditoría de seguimiento.
+
+### Copia automática de inducciones + independencia
+- Al crear, se copian **todas** las plantillas oficiales activas (ordenadas) como `PlanInduccion`
+  (snapshot de código/nombre/**descripción**/peso/orden) y **todas sus tareas** a `TareaPlan`. Las
+  inactivas no se copian. Migración M11 aditiva: `PlanInduccion.descripcion` + el índice por colegio.
+- Las instancias son snapshots: **cambiar plantillas no altera planes ya creados** (probado).
+
+### Responsable automático y restricciones
+- Responsable inicial = **asesor con asignación activa** del colegio (o sin responsable + aviso a
+  jefatura si no hay). El asesor **no** puede cambiarlo: `actualizarPlan`/`PlanEditForm` ya no tocan el
+  responsable; la reasignación es `cambiarResponsablePlan` (permiso `recuperacion.estructura`,
+  jefatura) con auditoría de responsable anterior/nuevo/actor.
+- El ASESOR queda en **ejecución operativa**: avance, estados, acuerdos/observaciones/próxima
+  acción‑fecha, evidencias, consultas. Estructura (inducciones/tareas/pesos/orden) y responsable →
+  jefatura (`recuperacion.estructura`). UI del detalle: «Agregar inducción» y selector de responsable
+  solo para jefatura; el plan recién creado muestra de inmediato todas sus inducciones y tareas.
+
+### Reparación idempotente + concurrencia
+- `repararPlanesIncompletos()` (servicio, `configuracion.gestionar`) y `npm run repair:planes`
+  (script): agrega a cada plan vigente las inducciones oficiales **faltantes** (copiando tareas), sin
+  duplicar, sin sobreescribir avances ni borrar históricos; idempotente; auditado. Sin reset/DROP.
+- Concurrencia/idempotencia: índice único parcial por colegio + transacciones; doble creación → un
+  solo plan; segundo diagnóstico → seguimiento; conflictos devuelven mensaje de negocio.
+
+### Validaciones del incremento
+- `lint` 0 · `typecheck` ok · `test` **162** · `test:integration` **78** · `build` ok. M11 aplicada a
+  desarrollo y `sistema_colegios_test`; reseed (ASESOR sin `recuperacion.crear`, podado).
+- Pruebas: REGULAR/CRÍTICO crea y BUENO/EXCELENTE no (gate); copia todas las inducciones activas (+
+  tareas) y omite inactivas; responsable = asesor / sin asesor null; segundo diagnóstico no duplica
+  (seguimiento); creación concurrente → un solo plan; plantilla modificada no altera el plan;
+  reparación idempotente; permisos (estructura/responsable/reparación) y aislamiento del asesor.
+
+---
+
+## Iniciativa post-cierre (2026-06-22) — Mejoras solicitadas por jefatura
+
+Bloques: A identidad/idempotencia · B carga masiva · C roles/permisos UI · D visual ·
+E MCP dev · F pruebas · G documentación. Se trabaja por bloques con validación tras cada uno.
+
+### Punto de control — Bloque A (identidad e idempotencia) ✅
+- **M15** `20260622180000_colegio_codigo` (aditiva, no destructiva): `Colegio.codigo TEXT` + índice
+  único `Colegio_codigo_key`. Aplicada a dev y `sistema_colegios_test`. Las filas existentes quedan
+  con `codigo = NULL`.
+- `codigo` integrado en: schema Zod (`colegioSchema`), repos (`ColegioWriteData`, `findColegioDetail`,
+  `listColegios`, nuevos `findByCodigo`/`findManyByCodigos`), servicio (`assertCodigoLibre` valida
+  unicidad en crear/editar + auditoría), tipos, formulario de colegio y tabla (columna Código).
+- Será la **clave de idempotencia** de la importación masiva (Bloque B): reimportar el mismo `codigo`
+  actualiza, no duplica.
+- Validación: `lint` 0 · `typecheck` ok · `test` 169 · `build` ok.
+
+### Punto de control — Bloque B (carga masiva de colegios + asesor) ✅
+- Nuevo módulo `src/modules/importacion/` (parser, schema, types, servicio, plantilla, actions) +
+  página `/colegios/importar` (cliente: subir → previsualizar → confirmar → resultado) + route handler
+  `/colegios/importar/plantilla` (XLSX/CSV) + botón "Importar" en la lista (gated por permiso).
+- **Permiso nuevo** `colegios.importar` (seed idempotente; los jefes lo reciben por ser `ALL`). Re-seed
+  ejecutado en dev (43 permisos).
+- Flujo: **subir → validar → vista previa (válidas/advertencias/errores, nuevos/duplicados, asesores
+  ok/inexistente/sobre-límite) → confirmar → importar → resultado descargable (CSV) + auditoría**.
+- **Idempotencia por `codigo`**: estrategias rechazar / omitir / actualizar (solo campos permitidos;
+  nunca toca plan, progreso, diagnósticos, asignaciones ni históricos). Duplicados internos del
+  archivo detectados.
+- **Asesor + atomicidad**: resuelve por username/correo (activo, rol asesor, perfil activo, respeta
+  `maxColegios`, sin duplicar asignación activa). Cada fila es **transaccional** (colegio + plan +
+  asignación atómicos); modos **parcial** (continúa con válidas) y **todo-o-nada** (rollback total).
+  Cada colegio nuevo recibe su plan e inducciones oficiales automáticamente.
+- Reutiliza/extrae `crearColegioEnTx` y `asignarEnTx` (cores transaccionales) para componer sin abrir
+  transacciones anidadas. Lectura segura de celdas (no ejecuta fórmulas) + límites de tamaño/filas +
+  validación de extensión/MIME + neutralización en la plantilla. No se almacena el archivo original.
+- Pruebas: **15** de integración (CSV/XLSX, columnas faltantes, duplicados internos, ya existente,
+  asesor inexistente/inactivo, asignación válida, límite 50, parcial vs todo-o-nada, idempotencia,
+  plan automático, fórmulas, archivo grande, formato no soportado) + **2** de permiso (gate
+  `colegios.importar`).
+- Validación: `lint` 0 · `typecheck` ok · `test` **171** · `test:integration` **100** · `build` ok.
+
+### Punto de control — Bloque C (roles/permisos editables por rol) ✅
+- Nueva pantalla `/configuracion/roles` (permiso `permisos.gestionar`) + enlace en la navegación. El
+  componente cliente lista roles, agrupa permisos por módulo, permite buscar, marcar/desmarcar y
+  guardar.
+- Servicio `actualizarPermisosRol` (transaccional, parametrizado por cliente): solo modifica
+  `RolePermission`; **no** cambia códigos estables. Valida que los códigos existan (no inventa
+  permisos) y aplica protecciones **anti-bloqueo**: no se puede retirar `configuracion.gestionar`
+  (super admin) ni `permisos.gestionar` si dejaría al sistema sin ningún usuario activo que los
+  conserve. Auditoría **before/after** dentro de la transacción.
+- La autorización sigue verificándose en servidor por request (los permisos NO viven en el JWT), por
+  lo que los cambios aplican de inmediato en la siguiente solicitud.
+- Repo: `listRolesConPermisos`, `listAllPermissions`, `getRoleConPermisos`, `findPermissionIdsByCodes`,
+  `replaceRolePermissions`, `countActiveUsersConPermiso`.
+- Pruebas: **5** de integración (agrupación por módulo, edición + auditoría, rechazo de códigos
+  inexistentes, protección del último super admin, retiro permitido si otro usuario activo lo
+  conserva) + **2** de permiso (gate `permisos.gestionar`).
+- Validación: `lint` 0 · `typecheck` ok · `test` **173** · `test:integration` **105** · `build` ok.
+
+### Punto de control — Bloque D (mejora visual) ✅
+- **Fuente única de color semántico**: `src/lib/ui/tono.ts` (`TONO_SOFT/TEXT/BORDER/PILL`) — elimina la
+  duplicación de mapas de clases; `StatCard` refactorizado para usarla.
+- Componente reutilizable **`Button`** (`primary/secondary/danger/ghost`, `sm/md`) + `buttonClasses`
+  para enlaces; adoptado en la lista de colegios y en el importador.
+- **`ConfigTabs`**: navegación por pestañas entre las 8 secciones de Configuración (resalta la activa).
+- Las 8 páginas de `/configuracion/*` migradas a un **shell consistente** (`PageHeader` + `ConfigTabs`
+  + `StatCard` de resumen + `SectionCard`), eliminando los encabezados grises ad-hoc. Paleta funcional
+  azul/verde/ámbar/rojo/gris con icono + etiqueta + valor (no solo color); responsive.
+- Validación: `lint` 0 · `typecheck` ok · `test` **173** · `build` ok.
+
+### Punto de control — Bloque E (MCP de desarrollo) ✅
+- `.mcp.json` (raíz, versionado, sin secretos) con el **Playwright MCP oficial de Microsoft**
+  (`npx -y @playwright/mcp@latest --isolated`): **solo desarrollo**, NO dependencia de producción (se
+  obtiene bajo demanda con `npx`). Claude Code pide aprobar el servidor en el primer uso.
+- `docs/MCP.md`: propósito, configuración, requisitos (app en dev + **usuario de pruebas**, nunca
+  credenciales reales), flujos críticos a comprobar (incl. importación, scroll entre inducciones,
+  autoasignación, vista móvil), y el flujo de detección/corrección de errores.
+- No cambia código de la app (config + documentación). `lint`/`typecheck`/`test`/`build` sin cambios.
+
+### Punto de control — Bloque F (pruebas) ✅
+- **Lógica** de importación (punto 13) y roles (punto 14) ya cubierta por las pruebas de los Bloques B
+  y C: **15 + 2** de importación y **5 + 2** de roles (integración + gate de permiso).
+- **E2E de flujos críticos** (`e2e/import-roles.spec.ts`): página de importación, descarga de plantilla
+  (XLSX/CSV), administración de roles, navegación por pestañas de configuración. Guardados con
+  `e2eDisponible()` (se omiten si falta `E2E_DATABASE_URL`); se ejecutan con `npm run test:e2e` sobre
+  la base dedicada `sistema_colegios_e2e`. No se ejecutan en este entorno (sin navegador/BD E2E).
+- Validación de regresión: `lint` 0 · `typecheck` ok · `test` **173** · `test:integration` **105** ·
+  `build` ok.
+
+### Punto de control — Bloque G (documentación) ✅
+- `docs/IMPORTACION.md`: guía de importación, formato de plantilla, estrategia de duplicados,
+  permisos, seguridad y errores comunes.
+- `docs/ADMINISTRACION.md`: administración de roles/permisos (protecciones), catálogos dinámicos
+  administrables y datos de prueba.
+- `docs/MCP.md`: configuración y uso de MCP/Playwright en desarrollo.
+
+### Cierre de la iniciativa (todos los bloques A–G) ✅
+- Migraciones aditivas aplicadas a dev y `sistema_colegios_test`: **M15** (`Colegio.codigo` único).
+- Validación final: `lint` 0 · `typecheck` ok · `test` **173** · `test:integration` **105** ·
+  `build` ok · `prisma validate` ok. Seed idempotente ejecutado (43 permisos, 5 roles).
+- E2E preparados (no ejecutados aquí: requieren navegador + base `sistema_colegios_e2e`).
+
+---
+
+## Incremento post-Fase 10 (2026-06-22) — Flujo definitivo: plan desde el alta del colegio
+
+Corrección del modelo operativo: **el plan se crea al registrar el colegio** (todos los colegios, no
+solo REGULAR/CRÍTICO), el asesor solo ejecuta, y el responsable es el asesor asignado (no editable).
+
+### Migraciones aditivas (aplicadas a dev y `sistema_colegios_test`)
+- **M13** `20260622160000_plan_diagnostico_opcional`: `PlanRecuperacion.diagnosticoId` pasa a NULLABLE
+  (el plan existe sin diagnóstico). No destructiva (las filas existentes conservan su valor).
+- **M14** `20260622170000_plan_drop_diagnostico_unico`: elimina el índice único parcial por diagnóstico
+  (ya no aplica: muchos planes comparten `diagnosticoId` nulo). La unicidad correcta es **un plan
+  vigente por colegio** (índice conservado).
+
+### Comportamiento
+- **Plan en el alta del colegio**: `createColegio` crea el plan en la MISMA transacción
+  (`generarPlanEnTx`, `diagnosticoId = null`), copiando todas las inducciones oficiales activas (+ sus
+  tareas) y fijando al asesor activo. Estado inicial **EN_PROGRESO** (operativo, sin apertura manual).
+- **Idempotencia/concurrencia**: `asegurarPlanColegioEnTx` + índice único por colegio → nunca dos
+  planes vigentes; una operación repetida devuelve el existente.
+- **Diagnóstico**: finalizar ya **no crea** un segundo plan; **enlaza** el último diagnóstico al plan
+  vigente (para mostrar el nivel) y registra seguimiento, **sin tocar el progreso**.
+- **Responsable automático e inmodificable**: el detalle muestra el asesor con asignación ACTIVA del
+  colegio (vivo); el reporte fija ese asesor en el **servidor** (el cliente ya no envía
+  `responsableUserId`). Sin asesor → “Sin asesor asignado” (lo resuelve jefatura en Asignaciones). Se
+  eliminaron `cambiarResponsablePlan(Core/Action)` y `ResponsablePlanForm`.
+- **Cierre** (solo `recuperacion.cerrar`, jefatura): exige que TODAS las inducciones estén completas
+  (100% + reporte mínimo válido); validado en `cambiarEstadoCore`.
+- **Reparación** (`configuracion.gestionar`): además de completar inducciones faltantes, **crea el plan
+  a los colegios que aún no tienen uno** (idempotente, sin duplicar ni sobreescribir).
+- **Evidencias generales**: se elimina la sección “Evidencias del plan” y la carga general; las
+  existentes se muestran como “Evidencias históricas (solo lectura)” (no destructivo, sin migrar).
+- **UI**: stepper de inducciones como Client Component con `router.replace(scroll:false)` → cambiar de
+  inducción no reinicia el scroll, conserva la URL (`?induccion=`), respeta atrás/adelante y mueve el
+  foco a la ficha. La ficha agrupa Tareas · Nuevo seguimiento · Reporte actual e historial. La matriz
+  muestra el asesor vigente y el estado por inducción.
+
+### Validaciones del incremento
+- `lint` 0 · `typecheck` ok · `test` **169** · `test:integration` **85** · `build` ok.
+- Pruebas nuevas/ajustadas: colegio recibe plan operativo con todas las inducciones; idempotente por
+  colegio; finalizar NO crea segundo plan (enlaza); responsable lo fija el servidor desde el asesor
+  activo; cierre exige todas las inducciones completas; reparación crea plan a colegios sin uno;
+  aislamiento; estados; permisos (reporte = `recuperacion.editar`; estructura/cierre = jefatura).
+- Nota: los colegios existentes en desarrollo se regularizan con la **reparación**; no se ejecuta
+  `migrate reset` ni borrado de datos.
+
+---
+
+## Incremento post-Fase 10 (2026-06-22) — Reporte propio por inducción + ficha individual
+
+Cada inducción de cada colegio tiene su **propio reporte/seguimiento con historial** (como el
+prototipo), y el detalle pasa a una **ficha individual por inducción**. Sin tocar la fórmula de progreso.
+
+### Modelo (migración M12 aditiva)
+- Nuevo `ReporteInduccion` (enum `EstadoReporteInduccion {EN_PROGRESO, CERRADO}`) vinculado 1‑N a
+  `PlanInduccion`: responsable, registro Helpdesk, captura/grabación URL, acuerdos de cierre, próxima
+  acción/fecha, observaciones, estado, creadoPor, timestamps, borrado lógico. Independiente por
+  inducción y por colegio. No reemplaza el avance de las tareas: lo complementa.
+
+### Estado de inducción (consciente del reporte) — `induccion-estado.ts` (puro, probado)
+- `PENDIENTE` (0% sin reporte) · `EN_PROGRESO` (1–99% o con reporte) · `COMPLETADA` (100% **Y**
+  reporte mínimo válido) · `VENCIDA` (próxima fecha pasada y no completada). El progreso sigue siendo
+  el ponderado del servidor; solo se deriva el estado.
+- **Evidencia mínima** (`reporteMinimoValido`): responsable + Helpdesk + (captura **o** grabación) +
+  acuerdos + próxima acción + próxima fecha. Una inducción NO se completa sin ella aunque las tareas
+  estén al 100%.
+
+### Servicio + repo
+- `reporte-induccion-service.registrarReporte` (permiso `recuperacion.editar`, asesor): valida, crea
+  un **nuevo** reporte (historial, no sobreescribe), aísla por colegio y audita. Al **cerrar** exige
+  evidencia mínima **y** tareas al 100%. `getHistorialReportes` para la ficha.
+- `plan-service.getPlanDetalle`: por inducción devuelve estado + próxima fecha + tareas completadas, y
+  el **resumen del plan** (avance general, completadas/en proceso/pendientes/vencidas). La **matriz**
+  (`listMatrizSeguimiento`) ahora calcula el estado por inducción consciente del reporte (en lote, sin
+  N+1) y cada celda enlaza a `?induccion=`.
+
+### UI
+- `/recuperacion/[id]`: cabecera (colegio, responsable, nivel, estado del plan, progreso) + **tarjetas
+  de resumen** + **stepper** de inducciones (tarjeta seleccionable con estado/%/barra) + **ficha de la
+  inducción seleccionada** (vía `?induccion=`) con tareas + **reporte de la inducción** (formulario
+  vinculado, no general) + **historial** («Reporte actual» + «Historial de seguimiento»). Componentes
+  `InduccionEstadoBadge`, `ReporteInduccionForm`, `ReporteInduccionHistorial`.
+- `/recuperacion` (matriz): estado por inducción consciente del reporte; cada celda lleva a la ficha.
+- Diseño: verde/ámbar/rojo/gris por estado, icono + texto + % (no solo color); el reporte en tarjeta
+  diferenciada.
+
+### Restricciones y reparación
+- Asesor: registra reportes, avance, evidencias y consulta historial; **no** crea/elimina inducciones
+  ni tareas, ni cambia estructura ni responsable (servidor). Jefatura: estructura, responsable y
+  reparación. La reparación idempotente existente sigue agregando inducciones oficiales faltantes.
+
+### Validaciones del incremento
+- `lint` 0 · `typecheck` ok · `test` **170** · `test:integration` **85** · `build` ok. M12 aplicada a
+  desarrollo y `sistema_colegios_test`.
+- Pruebas: reporte propio por inducción; no se mezclan entre inducciones ni colegios; historial de
+  varios reportes; captura/grabación obligatoria al cerrar; no se cierra sin tareas al 100%; la matriz
+  refleja COMPLETADA solo con 100% + reporte de cierre; aislamiento del asesor; permiso de reporte
+  (`recuperacion.editar`) y de estructura/responsable (jefatura); umbrales y precedencia de estado.
+
+---
+
+## Matriz final de pendientes
+
+| Pendiente | Clasificación |
+|---|---|
+| CRUD EstadoColegio + umbrales del semáforo (Regla de Oro) | **Resuelto** (Fase 10). |
+| Rate limiting, CSP/encabezados, validación de entorno, S3 listo | **Resuelto** (Fase 10). |
+| Verificación interactiva de la CSP estricta en navegador | **Requisito de producción** (paso manual; sin navegador en este entorno). |
+| Cron de `POST /api/jobs/alertas` en un proveedor | **Requisito de producción** [MANUAL]. |
+| Backups de PostgreSQL **probados** + restauración | **Requisito de producción** [MANUAL]. |
+| HTTPS/dominio + secretos del host + `migrate deploy` en prod | **Requisito de producción** [MANUAL]. |
+| Conexión real a S3 (bucket, credenciales) | **Bloqueado por credenciales/proveedor** [MANUAL]. |
+| Ejecución de los E2E (BD `sistema_colegios_e2e` + navegador + app) | **Bloqueado por entorno** (preparado, no ejecutado). |
+| Despliegue real | **Bloqueado por proveedor/credenciales** (no efectuado). |
+| Calendario laboral/feriados en el SLA (hoy tiempo corrido) | **Mejora futura** (aceptado por requisitos vigentes). |
+| Notificaciones externas (correo/SMS/WhatsApp/push), calendario externo | **Mejora futura** (fuera de alcance). |
+| Redis para rate limiting (hoy PostgreSQL multi-instancia) | **Mejora futura** (opcional). |
+| `npm audit`: 3 avisos transitivos moderate (hono/postcss/uuid) | **Riesgo aceptado** (fix = downgrades mayores que rompen el stack; ver SECURITY.md). |
+
+> **No** se marca como resuelto: despliegue real, cron configurado en un proveedor, S3 con credenciales,
+> E2E ejecutados ni backups probados (todos pendientes manuales/de producción).
+
+---
+
 ## Decisiones técnicas
 
 ### Aprobadas (Fase 1)
@@ -1041,58 +1495,66 @@ rate limiting (obligatoria antes de producción).
 
 ## Riesgos
 
-- **Warning de múltiples lockfiles**: el build detectó `C:\Users\alvar\package-lock.json` (fuera del
-  proyecto) e infirió un workspace root distinto. No bloquea el build. Mitigación sugerida (requiere
-  autorización, fuera del alcance de Fase 1): definir `turbopack.root` en `next.config.ts` o
-  eliminar el lockfile ajeno. No se modificó nada por ahora.
-- **Rate limiting de login: NO implementado en Fase 2C → REQUISITO OBLIGATORIO antes de producción.**
-  El endpoint de credenciales y la Server Action de login no limitan intentos; hay que añadir
-  límite por IP/usuario (p. ej. en el proxy o un middleware de rate limit) antes de desplegar.
+- **Warning de múltiples lockfiles** — **resuelto** (2026-06-22): se fijó `turbopack.root = __dirname`
+  en `next.config.ts` (raíz real del proyecto). El lockfile ajeno `C:\Users\alvar\package-lock.json`
+  **no se elimina automáticamente**; puede borrarse a mano SOLO si se confirma que no pertenece a otro
+  proyecto. Aviso restante (benigno, preexistente): NFT de `output: standalone` indica trazado amplio
+  por el uso de `fs`/`path` en `src/lib/storage.ts`; no bloquea el build ni afecta runtime.
+- **Iconos en navegación (Server→Client)** — **resuelto** (2026-06-22): `AppHeader` (Server) pasaba
+  componentes de `lucide-react` (funciones no serializables) a `MainNav` (Client) en la prop `icon`,
+  provocando «Only plain objects can be passed to Client Components / Functions cannot be passed».
+  Ahora el servidor envía `iconKey` (string) y el mapa de iconos vive en `MainNav` (cliente). Otros
+  componentes con prop `icon` (`StatCard`, `PageHeader`, `SectionCard`, `DeadlineBadge`) son de
+  servidor y no cruzan el límite, así que no requieren cambios.
+- **Rate limiting de login** — **resuelto en Fase 10** (respaldado en PostgreSQL, multidimensión
+  IP/usuario, antes del trabajo de contraseña). Ver `docs/SECURITY.md`.
 - **Auth.js en beta** (`5.0.0-beta.31`, pin exacto): vigilar cambios de API al actualizar; no subir
   de versión sin revisar el changelog.
-- `npm audit`: 5 moderate transitivas (`postcss` vía `next`; `@hono/node-server` vía `@prisma/dev`).
-  `audit fix --force` es destructivo (degrada next/prisma) → no ejecutar; vigilar upstream.
+- `npm audit`: 7 moderate transitivas (`postcss` vía `next`; `@hono/node-server` vía `@prisma/dev`;
+  `uuid` vía `exceljs`). `audit fix --force` es destructivo (degrada next/prisma/exceljs) → no
+  ejecutar; clasificadas y aceptadas en `docs/SECURITY.md`; vigilar upstream.
 - Migración `next-auth` v4 → v5 — **resuelto en Fase 2C** (instalación normal, sin flags).
 - Compatibilidad de Prisma 7 — **resuelto en Fase 2B**. En clones nuevos hay que correr
   `npm run db:generate` (o `build`, que ya lo incluye) porque `src/generated` está ignorado.
 - Aislamiento por asesor (IDOR), límite 50 y asignación duplicada — **resueltos en Fase 3C**
   (aislamiento en servidor, bloqueo de fila `FOR UPDATE`, índice único parcial; probados en
   integración con concurrencia real).
-- Zonas horarias / calendario laboral en el SLA — **pendiente** (hoy tiempo corrido; documentado).
+- Zonas horarias / calendario laboral en el SLA — **mejora futura** (hoy tiempo corrido; documentado).
 - Generación de alertas vía **cron externo** invocando `POST /api/jobs/alertas` con `JOBS_SECRET`
   (lease recuperable `JobLock`); cálculo SLA on-read. Configurar el cron en el despliegue.
+- **CSP estricta**: requiere una verificación interactiva en navegador antes de forzarla en producción
+  (toggle `CSP_REPORT_ONLY`); no ejecutable en el entorno de construcción.
 
 ## Bloqueos
 
-- Ninguno para el bloque 8-9 (completado).
+- Ninguno a nivel de código (Fases 0–10 completadas). Lo restante es operativo/de producción.
+- **Acciones manuales/de producción** (no efectuadas, requieren infraestructura o credenciales):
+  despliegue real, cron del proveedor, S3 con credenciales, ejecución de los E2E, backups probados,
+  HTTPS/dominio. Ver la **matriz final de pendientes** y `docs/DEPLOYMENT.md`.
 - **Higiene de credencial**: ya **no** se necesita `PGPASSWORD`. Conviene eliminarla:
   `setx PGPASSWORD ""` y/o `[Environment]::SetEnvironmentVariable('PGPASSWORD',$null,'User')`.
 - Para correr la integración en una máquina nueva: provisionar `sistema_colegios_test` (requiere
   superusuario una vez) y `migrate deploy` antes de `npm run test:integration`.
 
-## Pendientes (posteriores al bloque 8-9)
+## Pendientes (posteriores a la Fase 10)
 
-- **Fase 10** (fuera de alcance ahora): reportes PDF/Excel (XLSX), despliegue final; notificaciones
-  externas (correo/SMS/WhatsApp/push) e integración de calendario; S3 real; rate limiting final;
-  calendario laboral SLA; almacén de datos externo.
-- **Regla de Oro pendiente**: CRUD de `EstadoColegio` y **umbrales del semáforo** configurables
-  desde la UI (diagnóstico, recuperación, CRM, tickets/SLA y alertas ya son administrables por UI).
-- **Dashboard**: filtros por nivel/estado-ticket a nivel de tablero (hoy: colegio/ciudad/estado/asesor
-  + periodo); filtro persistido de CUMPLIDO/INCUMPLIDO; prioridad de acuerdo editable.
-- **Pre-producción**: **rate limiting** de login (obligatorio); programar el cron de alertas; revisar
-  `npm audit` transitivo; resolver el aviso de múltiples lockfiles; S3 para evidencias/adjuntos.
+Ver la **Matriz final de pendientes** (arriba). Resumen: todo lo de código está resuelto; quedan
+**requisitos de producción** (despliegue, cron, backups probados, HTTPS, verificación de CSP),
+**acciones bloqueadas por credenciales/proveedor** (S3 real, E2E, despliegue) y **mejoras futuras**
+(calendario laboral SLA, notificaciones externas, Redis, filtros adicionales del dashboard).
 
 ## Siguiente acción recomendada
 
-Bloque 8-9 completo y validado (lint/typecheck/test **116** + test:integration **50**/build en verde).
-Pasos sugeridos:
+Proyecto **completado técnicamente** y validado (lint/typecheck/`test` **169** + `test:integration`
+**85** / build / `check:env` en verde). Para llevarlo a producción:
 
-1. Verificación manual: invocar `POST /api/jobs/alertas` con el encabezado `x-jobs-secret` (secreto
-   correcto → 200 con contadores; incorrecto → 401; segunda llamada simultánea → 409), revisar el
-   centro `/alertas` (contador, marcar/descartar), `/configuracion/alertas`, y el dashboard `/dashboard`
-   (KPIs actual vs periodo, filtros, gráficos) con un asesor (alcance propio) y un admin (global).
-2. Planificar la **Fase 10** (reportes PDF/Excel + despliegue) — fuera de alcance del bloque actual.
-3. Atender los pendientes de Regla de Oro, SLA y pre-producción listados arriba.
+1. Provisionar infraestructura (PostgreSQL gestionado, host/contenedor, S3 si aplica) e inyectar
+   secretos del entorno (`AUTH_SECRET`, `JOBS_SECRET`, `RATE_LIMIT_KEY_SECRET`). `npm run check:env`.
+2. Seguir el **runbook** de `docs/DEPLOYMENT.md`: backup → `migrate deploy` → health → rollback listo;
+   configurar el cron de `POST /api/jobs/alertas`; arrancar la CSP en `CSP_REPORT_ONLY` y verificar.
+3. Preparar y **ejecutar los E2E** en el entorno dedicado (`sistema_colegios_e2e`) y probar la
+   restauración de backups.
 
-> **Detener aquí.** Bloque 8-9 terminado; no se inicia la Fase 10 (reportes PDF/Excel, despliegue,
-> notificaciones externas, integraciones de calendario).
+> **Cierre del proyecto.** Fases 0–10 completas y validadas. El código está
+> **completado técnicamente y preparado para despliegue**; lo pendiente es operativo y se ejecuta
+> con credenciales/infraestructura (ver matriz y `docs/DEPLOYMENT.md`).

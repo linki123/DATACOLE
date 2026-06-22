@@ -8,6 +8,17 @@ import type { ColegioListItem } from "@/modules/colegios/types";
 
 const columns: ColumnDef<ColegioListItem>[] = [
   {
+    id: "codigo",
+    header: "Código",
+    enableSorting: false,
+    cell: ({ row }) =>
+      row.original.codigo ? (
+        <span className="font-mono text-xs text-zinc-600 dark:text-zinc-400">{row.original.codigo}</span>
+      ) : (
+        <span className="text-zinc-400">—</span>
+      ),
+  },
+  {
     accessorKey: "nombre",
     header: "Nombre",
     cell: ({ row }) => <span className="font-medium">{row.original.nombre}</span>,

@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { AccessDenied } from "@/components/ui/AccessDenied";
 import { Pagination } from "@/components/ui/Pagination";
 import { fieldControlClass } from "@/components/ui/FormField";
+import { buttonClasses } from "@/components/ui/Button";
 import { ColegiosTable } from "@/components/colegios/ColegiosTable";
 import { hasPermission } from "@/lib/rbac";
 import { getSessionUser } from "@/lib/session";
@@ -40,6 +41,7 @@ export default async function ColegiosPage({ searchParams }: { searchParams: Pro
   const result = await listColegios({ filters: { search, estadoId, ciudad, activo }, pagination: { page: sp.page }, sort });
   const estados = await listActiveEstados();
   const canCreate = hasPermission(user, "colegios.crear");
+  const canImport = hasPermission(user, "colegios.importar");
   const tableSort = sort ? { id: sort.field, desc: sort.dir === "desc" } : undefined;
   const paginationParams = {
     search,
@@ -54,11 +56,14 @@ export default async function ColegiosPage({ searchParams }: { searchParams: Pro
     <div className="flex flex-col gap-6">
       <div className="flex items-center justify-between">
         <h1 className="text-2xl font-semibold tracking-tight">Colegios</h1>
-        {canCreate ? (
-          <Link href="/colegios/nuevo" className="rounded-md bg-zinc-900 px-4 py-2 text-sm font-medium text-white hover:bg-zinc-700 dark:bg-zinc-100 dark:text-zinc-900">
-            Nuevo colegio
-          </Link>
-        ) : null}
+        <div className="flex items-center gap-2">
+          {canImport ? (
+            <Link href="/colegios/importar" className={buttonClasses("secondary")}>Importar</Link>
+          ) : null}
+          {canCreate ? (
+            <Link href="/colegios/nuevo" className={buttonClasses("primary")}>Nuevo colegio</Link>
+          ) : null}
+        </div>
       </div>
 
       <form method="get" className="flex flex-wrap items-end gap-3">

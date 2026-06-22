@@ -27,6 +27,7 @@ const PERMISSIONS: PermissionSeed[] = [
   { code: "colegios.crear", description: "Crear colegios" },
   { code: "colegios.editar", description: "Editar colegios" },
   { code: "colegios.desactivar", description: "Desactivar colegios" },
+  { code: "colegios.importar", description: "Importar colegios de forma masiva (CSV/XLSX) y asignar su asesor" },
   { code: "asesores.ver", description: "Ver asesores" },
   { code: "asesores.gestionar", description: "Gestionar asesores" },
   { code: "asignaciones.gestionar", description: "Gestionar asignaciones de colegios" },
@@ -42,6 +43,9 @@ const PERMISSIONS: PermissionSeed[] = [
   { code: "recuperacion.crear", description: "Crear planes de recuperación" },
   { code: "recuperacion.editar", description: "Editar planes, inducciones y tareas" },
   { code: "recuperacion.cerrar", description: "Cerrar o cancelar planes de recuperación" },
+  // Fase 10+ : administración de la ESTRUCTURA de un plan (incorporar/quitar inducción,
+  // crear/editar/quitar tareas, pesos y orden). Reservado a jefatura/administración; el ASESOR NO lo tiene.
+  { code: "recuperacion.estructura", description: "Administrar la estructura de un plan (inducciones, tareas, pesos y orden)" },
   { code: "evidencias.gestionar", description: "Subir y eliminar evidencias" },
   // Fase 6 — CRM (contactos, reuniones, acuerdos)
   { code: "contactos.ver", description: "Ver contactos del colegio" },
@@ -53,14 +57,17 @@ const PERMISSIONS: PermissionSeed[] = [
   // Fase 7 — Tickets / SLA
   { code: "tickets.ver", description: "Ver tickets" },
   { code: "tickets.crear", description: "Crear tickets" },
-  { code: "tickets.gestionar", description: "Asignar, transicionar, comentar y adjuntar en tickets" },
-  { code: "tickets.cerrar", description: "Cerrar, cancelar o reabrir tickets" },
+  { code: "tickets.gestionar", description: "Operación de tickets: tomar (autoasignación), iniciar, comentar, resolver y adjuntar" },
+  { code: "tickets.asignar", description: "Asignar, reasignar y retirar el responsable de un ticket (jefatura)" },
+  { code: "tickets.cerrar", description: "Cerrar, cancelar y reabrir tickets (jefatura)" },
   // Fase 8 — Alertas / notificaciones
   { code: "notificaciones.ver", description: "Ver y gestionar las propias notificaciones" },
   { code: "notificaciones.gestionar", description: "Administración global de notificaciones" },
   // Fase 9 — Dashboard
   { code: "dashboard.ver", description: "Ver el dashboard dentro del alcance permitido" },
   { code: "dashboard.global", description: "Ver indicadores con alcance global" },
+  // Fase 10 — Reportes
+  { code: "reportes.exportar", description: "Generar y descargar reportes (PDF/XLSX) dentro del alcance permitido" },
 ];
 
 const ALL = "ALL" as const;
@@ -104,6 +111,8 @@ const ROLES: RoleSeed[] = [
       "notificaciones.ver",
       "dashboard.ver",
       "dashboard.global",
+      // Fase 10: exporta reportes (alcance global).
+      "reportes.exportar",
     ],
   },
   {
@@ -117,7 +126,7 @@ const ROLES: RoleSeed[] = [
       "diagnosticos.editar",
       "diagnosticos.finalizar",
       "recuperacion.ver",
-      "recuperacion.crear",
+      // NO "recuperacion.crear": el plan se genera automáticamente al finalizar el diagnóstico.
       "recuperacion.editar",
       "recuperacion.cerrar",
       "evidencias.gestionar",
@@ -127,14 +136,16 @@ const ROLES: RoleSeed[] = [
       "reuniones.gestionar",
       "acuerdos.ver",
       "acuerdos.gestionar",
-      // Matriz: crear tickets de acuerdos, completarlos y subir evidencias.
+      // Matriz: crear tickets de acuerdos y operarlos (tomar/iniciar/comentar/resolver).
+      // NO incluye tickets.asignar (asignar a otros) ni tickets.cerrar (cierre/reapertura/cancelación): son de jefatura.
       "tickets.ver",
       "tickets.crear",
       "tickets.gestionar",
-      "tickets.cerrar",
       // Fase 8/9: recibe notificaciones; dashboard limitado a SUS colegios (sin alcance global).
       "notificaciones.ver",
       "dashboard.ver",
+      // Fase 10: exporta reportes acotados a SUS colegios.
+      "reportes.exportar",
     ],
   },
 ];
@@ -235,15 +246,19 @@ async function main() {
     });
 
     const codes = r.permissions === ALL ? PERMISSIONS.map((p) => p.code) : r.permissions;
-    for (const code of codes) {
-      const permission = await prisma.permission.findUnique({ where: { code } });
-      if (!permission) continue;
+    const permitidos = await prisma.permission.findMany({ where: { code: { in: codes } }, select: { id: true } });
+    for (const permission of permitidos) {
       await prisma.rolePermission.upsert({
         where: { roleId_permissionId: { roleId: role.id, permissionId: permission.id } },
         update: {},
         create: { roleId: role.id, permissionId: permission.id },
       });
     }
+    // Poda: para los roles del sistema, la matriz declarada es autoritativa.
+    // Elimina permisos que ya no correspondan (p. ej. tickets.cerrar retirado al ASESOR).
+    await prisma.rolePermission.deleteMany({
+      where: { roleId: role.id, permissionId: { notIn: permitidos.map((p) => p.id) } },
+    });
   }
 
   for (const e of ESTADOS_COLEGIO) {
@@ -315,6 +330,13 @@ async function main() {
       create: { tipo: r.tipo, anticipacionHoras: r.anticipacionHoras, severidad: r.severidad, orden: r.orden },
     });
   }
+
+  // Fase 10 — configuración del semáforo (code estable; no sobrescribe ajustes de la UI).
+  await prisma.configuracionSemaforo.upsert({
+    where: { code: "ASESOR_CARGA_DEFAULT" },
+    update: {},
+    create: { code: "ASESOR_CARGA_DEFAULT", umbralProximoPorcentaje: 90 },
+  });
 
   console.log(
     `Seed completado: ${PERMISSIONS.length} permisos, ${ROLES.length} roles, ${ESTADOS_COLEGIO.length} estados de colegio, ` +

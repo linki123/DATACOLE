@@ -19,8 +19,9 @@ function dashboardEnCero(global: boolean): DashboardData {
 /**
  * Resuelve el alcance del usuario. Un usuario sin `dashboard.global` queda
  * restringido a sus colegios asignados; los filtros nunca amplían ese alcance.
+ * Exportado para reutilizarse en Reportes (Fase 10) con el MISMO aislamiento.
  */
-async function resolverAlcance(actor: CurrentUser, filtros: DashboardFiltros): Promise<Alcance> {
+export async function resolverAlcance(actor: CurrentUser, filtros: DashboardFiltros): Promise<Alcance> {
   const global = hasPermission(actor, "dashboard.global");
   let baseIds: string[] | null = null;
   if (!global) {
@@ -42,6 +43,14 @@ async function resolverAlcance(actor: CurrentUser, filtros: DashboardFiltros): P
 export async function getDashboard(filtros: DashboardFiltros): Promise<DashboardData> {
   const actor = await requirePermission("dashboard.ver");
   const scope = await resolverAlcance(actor, filtros);
+  return computeDashboard(scope, filtros);
+}
+
+/**
+ * Calcula los indicadores para un alcance ya resuelto (sin re-verificar permisos).
+ * Lo usa `getDashboard` y el reporte ejecutivo (Fase 10), evitando duplicar cálculos.
+ */
+export async function computeDashboard(scope: Alcance, filtros: DashboardFiltros): Promise<DashboardData> {
   // Alcance restringido a un conjunto vacío → ceros (sin consultas pesadas).
   if (scope.colegioIds !== null && scope.colegioIds.length === 0) return dashboardEnCero(scope.global);
 

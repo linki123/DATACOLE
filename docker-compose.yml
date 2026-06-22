@@ -1,0 +1,58 @@
+# Docker Compose SOLO para desarrollo / demostración local.
+# NO es la arquitectura definitiva de producción (en producción se usan PostgreSQL
+# gestionado, secretos del entorno del hosting y un paso de release para migrar).
+#
+# Demuestra la separación: el servicio `migrate` aplica las migraciones y termina;
+# `app` solo arranca cuando `migrate` finaliza con éxito. El seed NO se ejecuta
+# automáticamente (créalo manualmente con `npm run db:seed` si lo necesitas).
+#
+# Reemplaza los secretos de ejemplo antes de exponer nada.
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: colegios_app
+      POSTGRES_PASSWORD: cambia-esta-clave-demo
+      POSTGRES_DB: sistema_colegios
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U colegios_app -d sistema_colegios"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  migrate:
+    build:
+      context: .
+      target: builder
+    command: sh -c "npx prisma migrate deploy"
+    environment:
+      DATABASE_URL: "postgresql://colegios_app:cambia-esta-clave-demo@db:5432/sistema_colegios?schema=public"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  app:
+    build:
+      context: .
+      target: runner
+    environment:
+      DATABASE_URL: "postgresql://colegios_app:cambia-esta-clave-demo@db:5432/sistema_colegios?schema=public"
+      AUTH_SECRET: "reemplazar-por-un-secreto-seguro-de-32+caracteres"
+      AUTH_URL: "http://localhost:3000"
+      AUTH_TRUST_HOST: "true"
+      JOBS_SECRET: "reemplazar-por-un-secreto-de-jobs-de-32+caracteres"
+      RATE_LIMIT_KEY_SECRET: "reemplazar-por-un-secreto-de-rate-limit-32+caracteres"
+      STORAGE_PROVIDER: "local"
+    ports:
+      - "3000:3000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+volumes:
+  pgdata:

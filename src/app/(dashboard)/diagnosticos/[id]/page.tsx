@@ -10,7 +10,7 @@ import { hasPermission } from "@/lib/rbac";
 import { getSessionUser } from "@/lib/session";
 import { finalizarAction } from "@/modules/diagnosticos/actions/diagnostico-actions";
 import { getDiagnosticoDetail } from "@/modules/diagnosticos/services/diagnostico-service";
-import { crearPlanAction } from "@/modules/recuperacion/actions/plan-actions";
+import { getPlanActivoColegio } from "@/modules/recuperacion/services/plan-service";
 import type { DiagnosticoDetail } from "@/modules/diagnosticos/types";
 
 export const metadata: Metadata = { title: "Diagnóstico | Sistema de Gestión de Colegios" };
@@ -32,6 +32,8 @@ export default async function DiagnosticoPage({ params }: { params: Promise<{ id
   const esBorrador = diag.estado === "BORRADOR";
   const canEdit = hasPermission(user, "diagnosticos.editar");
   const canFinalizar = hasPermission(user, "diagnosticos.finalizar");
+  // El plan existe desde que se registra el colegio (no depende del nivel ni de finalizar).
+  const planActivo = hasPermission(user, "recuperacion.ver") ? await getPlanActivoColegio(diag.colegioId) : null;
 
   return (
     <div className="flex flex-col gap-8">
@@ -68,7 +70,7 @@ export default async function DiagnosticoPage({ params }: { params: Promise<{ id
                 label="Finalizar diagnóstico"
                 variant="default"
                 confirm={{ question: "¿Finalizar? No podrá editarse después.", confirmLabel: "Sí, finalizar" }}
-                successMessage="Diagnóstico finalizado."
+                successMessage="Diagnóstico finalizado. Sus resultados quedan vinculados al plan de recuperación del colegio (que existe desde su registro)."
               />
             </section>
           ) : null}
@@ -77,20 +79,13 @@ export default async function DiagnosticoPage({ params }: { params: Promise<{ id
         <FinalizadoDetalle diag={diag} />
       )}
 
-      {!esBorrador &&
-      diag.resultado &&
-      (diag.resultado.nivelCode === "REGULAR" || diag.resultado.nivelCode === "CRITICO") &&
-      hasPermission(user, "recuperacion.crear") ? (
-        <section className="flex flex-col gap-2 border-t border-zinc-200 pt-4 dark:border-zinc-800">
+      {planActivo ? (
+        <section className="flex flex-col gap-2 rounded-lg border border-emerald-200 bg-emerald-50 p-4 dark:border-emerald-900/50 dark:bg-emerald-950/20">
           <h2 className="text-lg font-medium">Plan de recuperación</h2>
-          <p className="text-sm text-zinc-500">
-            El nivel obtenido sugiere generar un plan de recuperación. Si ya existe uno activo, se te indicará.
-          </p>
-          <ConfirmSubmit
-            action={crearPlanAction}
-            hidden={{ diagnosticoId: diag.id }}
-            label="Crear plan de recuperación"
-          />
+          <p className="text-sm text-emerald-800 dark:text-emerald-300">El colegio tiene un plan de recuperación con sus inducciones y reportes.</p>
+          <Link href={`/recuperacion/${planActivo.id}`} className="text-sm font-medium text-emerald-800 underline dark:text-emerald-300">
+            Ver el plan de recuperación →
+          </Link>
         </section>
       ) : null}
     </div>

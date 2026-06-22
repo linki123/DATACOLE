@@ -17,6 +17,7 @@ export async function updateColegioAction(
 ): Promise<ActionResult> {
   const id = String(formData.get("id") ?? "");
   const parsed = colegioSchema.safeParse({
+    codigo: opt(formData, "codigo"),
     nombre: String(formData.get("nombre") ?? ""),
     urlInstancia: opt(formData, "urlInstancia"),
     estadoId: opt(formData, "estadoId"),

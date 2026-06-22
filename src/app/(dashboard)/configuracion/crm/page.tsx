@@ -1,7 +1,10 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import { redirect } from "next/navigation";
+import { Settings, Users, MessageSquare } from "lucide-react";
 import { AccessDenied } from "@/components/ui/AccessDenied";
+import { PageHeader } from "@/components/ui/PageHeader";
+import { StatCard } from "@/components/ui/StatCard";
+import { ConfigTabs } from "@/components/configuracion/ConfigTabs";
 import { ModalidadesAdmin } from "@/components/configuracion/ModalidadesAdmin";
 import { TiposContactoAdmin } from "@/components/configuracion/TiposContactoAdmin";
 import { hasPermission } from "@/lib/rbac";
@@ -18,17 +21,13 @@ export default async function ConfiguracionCrmPage() {
   const { tiposContacto, modalidades } = await getCrmConfig();
 
   return (
-    <div className="flex flex-col gap-8">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight">Configuración CRM</h1>
-          <p className="text-sm text-zinc-600 dark:text-zinc-400">Tipos de contacto y modalidades de reunión. Códigos estables.</p>
-        </div>
-        <nav className="flex gap-3 text-sm">
-          <Link href="/configuracion/diagnostico" className="text-zinc-600 underline dark:text-zinc-400">Diagnóstico</Link>
-          <Link href="/dashboard" className="text-zinc-600 underline dark:text-zinc-400">Volver</Link>
-        </nav>
-      </div>
+    <div className="flex flex-col gap-6">
+      <PageHeader icon={Settings} title="Configuración CRM" description="Tipos de contacto y modalidades de reunión. Códigos estables." />
+      <ConfigTabs />
+      <section className="grid grid-cols-2 gap-3">
+        <StatCard label="Tipos de contacto" value={tiposContacto.length} icon={Users} tono="azul" />
+        <StatCard label="Modalidades de reunión" value={modalidades.length} icon={MessageSquare} tono="azul" />
+      </section>
       <TiposContactoAdmin rows={tiposContacto} />
       <ModalidadesAdmin rows={modalidades} />
     </div>

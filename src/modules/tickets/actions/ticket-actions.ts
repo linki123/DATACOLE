@@ -9,6 +9,7 @@ import {
   cambiarPrioridadSchema,
   comentarSchema,
   crearTicketSchema,
+  reabrirSchema,
   resolverSchema,
 } from "@/modules/tickets/schemas/ticket-schema";
 import * as service from "@/modules/tickets/services/ticket-service";
@@ -50,12 +51,32 @@ export async function crearTicketAction(_p: ActionResult | undefined, fd: FormDa
   redirect(`/tickets/${id}`);
 }
 
+export async function tomarTicketAction(_p: ActionResult | undefined, fd: FormData): Promise<ActionResult> {
+  const id = str(fd, "id");
+  try {
+    await service.tomarTicket(id);
+  } catch (e) {
+    return failFromError(e);
+  }
+  return ok(id);
+}
+
 export async function asignarTicketAction(_p: ActionResult | undefined, fd: FormData): Promise<ActionResult> {
   const id = str(fd, "id");
   const parsed = asignarSchema.safeParse({ asignadoUserId: str(fd, "asignadoUserId") });
   if (!parsed.success) return invalid(parsed.error.issues);
   try {
     await service.asignarTicket(id, parsed.data.asignadoUserId);
+  } catch (e) {
+    return failFromError(e);
+  }
+  return ok(id);
+}
+
+export async function retirarAsignacionAction(_p: ActionResult | undefined, fd: FormData): Promise<ActionResult> {
+  const id = str(fd, "id");
+  try {
+    await service.retirarAsignacionTicket(id);
   } catch (e) {
     return failFromError(e);
   }
@@ -96,8 +117,10 @@ export async function cerrarTicketAction(_p: ActionResult | undefined, fd: FormD
 
 export async function reabrirTicketAction(_p: ActionResult | undefined, fd: FormData): Promise<ActionResult> {
   const id = str(fd, "id");
+  const parsed = reabrirSchema.safeParse({ motivo: str(fd, "motivo") });
+  if (!parsed.success) return invalid(parsed.error.issues);
   try {
-    await service.reabrirTicket(id);
+    await service.reabrirTicket(id, parsed.data.motivo);
   } catch (e) {
     return failFromError(e);
   }

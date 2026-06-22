@@ -40,6 +40,16 @@ export async function findUsuarioActivo(id: string, db: DbClient = prisma) {
 export async function listUsuariosActivos(db: DbClient = prisma): Promise<{ id: string; name: string }[]> {
   return db.user.findMany({ where: { isActive: true, deletedAt: null }, select: { id: true, name: true }, orderBy: { name: "asc" } });
 }
+/** Filtro: usuarios cuyo rol está autorizado a atender tickets (tiene `tickets.gestionar`). */
+const ROL_ATIENDE_TICKETS = { role: { permissions: { some: { permission: { code: "tickets.gestionar" } } } } } as const;
+/** Usuario asignable: activo, no eliminado y con rol autorizado para atender tickets. */
+export async function findUsuarioAsignable(id: string, db: DbClient = prisma) {
+  return db.user.findFirst({ where: { id, isActive: true, deletedAt: null, ...ROL_ATIENDE_TICKETS }, select: { id: true, name: true } });
+}
+/** Responsables válidos para el selector (jefatura): activos, no eliminados y autorizados. */
+export async function listUsuariosAtienden(db: DbClient = prisma): Promise<{ id: string; name: string }[]> {
+  return db.user.findMany({ where: { isActive: true, deletedAt: null, ...ROL_ATIENDE_TICKETS }, select: { id: true, name: true }, orderBy: { name: "asc" } });
+}
 export async function listSlaPoliciesActivas(db: DbClient = prisma): Promise<PoliticaAplicable[]> {
   return db.slaPolicy.findMany({
     where: { activo: true, deletedAt: null },
@@ -120,6 +130,22 @@ export async function reasignar(db: DbClient, id: string, asignadoUserId: string
   const r = await db.ticket.updateMany({ where: { id, estado: { in: ["ASIGNADO", "EN_PROGRESO"] }, deletedAt: null }, data: { asignadoUserId } });
   return r.count;
 }
+/** Autoasignación segura ante concurrencia: solo gana si está ABIERTO y SIN responsable. */
+export async function tomarSiDisponible(db: DbClient, id: string, asignadoUserId: string, ahora: Date): Promise<number> {
+  const r = await db.ticket.updateMany({
+    where: { id, estado: "ABIERTO", asignadoUserId: null, deletedAt: null },
+    data: { estado: "ASIGNADO", asignadoUserId, fechaAsignacion: ahora },
+  });
+  return r.count;
+}
+/** Retira el responsable (jefatura): vuelve a ABIERTO y limpia la fecha de asignación. */
+export async function retirarAsignacion(db: DbClient, id: string): Promise<number> {
+  const r = await db.ticket.updateMany({
+    where: { id, estado: { in: ["ASIGNADO", "EN_PROGRESO"] }, deletedAt: null },
+    data: { estado: "ABIERTO", asignadoUserId: null, fechaAsignacion: null },
+  });
+  return r.count;
+}
 export async function iniciar(db: DbClient, id: string): Promise<number> {
   const r = await db.ticket.updateMany({ where: { id, estado: "ASIGNADO", deletedAt: null }, data: { estado: "EN_PROGRESO" } });
   return r.count;
@@ -188,6 +214,7 @@ export type TicketListFilters = {
   prioridadId?: string;
   categoriaId?: string;
   asignadoUserId?: string;
+  sinAsignar?: boolean;
   colegioId?: string;
   sla?: "VENCIDO" | "PROXIMO_A_VENCER" | "EN_PLAZO";
 };
@@ -206,7 +233,7 @@ export async function list(
     ...(filters.estado ? { estado: filters.estado } : {}),
     ...(filters.prioridadId ? { prioridadId: filters.prioridadId } : {}),
     ...(filters.categoriaId ? { categoriaId: filters.categoriaId } : {}),
-    ...(filters.asignadoUserId ? { asignadoUserId: filters.asignadoUserId } : {}),
+    ...(filters.sinAsignar ? { asignadoUserId: null } : filters.asignadoUserId ? { asignadoUserId: filters.asignadoUserId } : {}),
     ...(filters.search ? { asunto: { contains: filters.search, mode: "insensitive" as const } } : {}),
     ...(filters.sla ? slaFilterWhere(filters.sla, ahora) : {}),
   };

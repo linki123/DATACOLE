@@ -1,7 +1,10 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import { redirect } from "next/navigation";
+import { Settings, Tag, TriangleAlert, Timer } from "lucide-react";
 import { AccessDenied } from "@/components/ui/AccessDenied";
+import { PageHeader } from "@/components/ui/PageHeader";
+import { StatCard } from "@/components/ui/StatCard";
+import { ConfigTabs } from "@/components/configuracion/ConfigTabs";
 import { CategoriasTicketAdmin, PrioridadesAdmin, SlaPoliciesAdmin } from "@/components/configuracion/TicketsConfigAdmin";
 import { hasPermission } from "@/lib/rbac";
 import { getSessionUser } from "@/lib/session";
@@ -19,18 +22,14 @@ export default async function ConfiguracionTicketsPage() {
   const priOpts = prioridades.filter((p) => p.activo).map((p) => ({ id: p.id, nombre: p.nombre }));
 
   return (
-    <div className="flex flex-col gap-8">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight">Configuración de tickets</h1>
-          <p className="text-sm text-zinc-600 dark:text-zinc-400">Categorías, prioridades y políticas SLA. Códigos estables.</p>
-        </div>
-        <nav className="flex gap-3 text-sm">
-          <Link href="/configuracion/diagnostico" className="text-zinc-600 underline dark:text-zinc-400">Diagnóstico</Link>
-          <Link href="/configuracion/crm" className="text-zinc-600 underline dark:text-zinc-400">CRM</Link>
-          <Link href="/dashboard" className="text-zinc-600 underline dark:text-zinc-400">Volver</Link>
-        </nav>
-      </div>
+    <div className="flex flex-col gap-6">
+      <PageHeader icon={Settings} title="Configuración de tickets" description="Categorías, prioridades y políticas SLA. Códigos estables." />
+      <ConfigTabs />
+      <section className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+        <StatCard label="Categorías" value={categorias.length} icon={Tag} tono="azul" />
+        <StatCard label="Prioridades" value={prioridades.length} icon={TriangleAlert} tono="ambar" />
+        <StatCard label="Políticas SLA" value={slaPolicies.length} icon={Timer} tono="azul" />
+      </section>
       <CategoriasTicketAdmin rows={categorias} />
       <PrioridadesAdmin rows={prioridades} />
       <SlaPoliciesAdmin rows={slaPolicies} categorias={catOpts} prioridades={priOpts} />

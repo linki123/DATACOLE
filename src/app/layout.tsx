@@ -18,6 +18,10 @@ export const metadata: Metadata = {
     "Plataforma interna corporativa: CRM operativo, recuperación, mesa de acuerdos y tablero de control.",
 };
 
+// La CSP con nonce (src/proxy.ts) exige renderizado dinámico: el nonce se inyecta
+// por request en SSR. Forzamos dinámico en toda la app (interna y autenticada).
+export const dynamic = "force-dynamic";
+
 export default function RootLayout({
   children,
 }: Readonly<{

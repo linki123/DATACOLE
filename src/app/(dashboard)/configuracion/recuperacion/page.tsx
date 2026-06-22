@@ -1,7 +1,10 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import { redirect } from "next/navigation";
+import { ClipboardList, ListChecks, Settings } from "lucide-react";
 import { AccessDenied } from "@/components/ui/AccessDenied";
+import { PageHeader } from "@/components/ui/PageHeader";
+import { StatCard } from "@/components/ui/StatCard";
+import { ConfigTabs } from "@/components/configuracion/ConfigTabs";
 import { EstadosTareaAdmin } from "@/components/configuracion/EstadosTareaAdmin";
 import { InduccionesAdmin } from "@/components/configuracion/InduccionesAdmin";
 import { hasPermission } from "@/lib/rbac";
@@ -18,19 +21,17 @@ export default async function ConfiguracionRecuperacionPage() {
   const { inducciones, estadosTarea } = await getRecuperacionConfig();
 
   return (
-    <div className="flex flex-col gap-8">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight">Configuración de recuperación</h1>
-          <p className="text-sm text-zinc-600 dark:text-zinc-400">
-            Catálogo de inducciones (con tareas plantilla) y estados de tarea. Códigos estables.
-          </p>
-        </div>
-        <nav className="flex gap-3 text-sm">
-          <Link href="/configuracion/diagnostico" className="text-zinc-600 underline dark:text-zinc-400">Diagnóstico</Link>
-          <Link href="/dashboard" className="text-zinc-600 underline dark:text-zinc-400">Volver</Link>
-        </nav>
-      </div>
+    <div className="flex flex-col gap-6">
+      <PageHeader
+        icon={Settings}
+        title="Configuración de recuperación"
+        description="Catálogo de inducciones (con tareas plantilla) y estados de tarea. Códigos estables."
+      />
+      <ConfigTabs />
+      <section className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <StatCard label="Inducciones" value={inducciones.length} icon={ClipboardList} tono="azul" />
+        <StatCard label="Estados de tarea" value={estadosTarea.length} icon={ListChecks} tono="azul" />
+      </section>
 
       <InduccionesAdmin rows={inducciones} />
       <EstadosTareaAdmin rows={estadosTarea} />

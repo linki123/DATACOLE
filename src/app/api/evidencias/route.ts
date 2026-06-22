@@ -1,5 +1,9 @@
 import { errorResponse } from "@/lib/route-helpers";
+import { enforceRateLimit } from "@/lib/rate-limit-http";
+import { RATE_RULES } from "@/modules/rate-limit/services/rate-limit-service";
 import { subirEvidencia } from "@/modules/evidencias/services/evidencia-service";
+
+export const runtime = "nodejs";
 
 /**
  * Subida de evidencias por ruta dedicada (no usa Server Actions, para no elevar
@@ -7,6 +11,8 @@ import { subirEvidencia } from "@/modules/evidencias/services/evidencia-service"
  * tamaño/extensión/MIME, genera un storageKey aleatorio y guarda solo metadatos.
  */
 export async function POST(req: Request): Promise<Response> {
+  const limited = await enforceRateLimit(req, RATE_RULES.fileUpload);
+  if (limited) return limited;
   try {
     const form = await req.formData();
     const planId = String(form.get("planId") ?? "");

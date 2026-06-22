@@ -8,10 +8,13 @@ vi.mock("@/lib/permissions", () => ({
 }));
 import {
   agregarInduccionCore,
+  asegurarPlanColegioEnTx,
   cambiarAvanceCore,
   cambiarEstadoCore,
-  crearPlanCore,
+  generarPlanEnTx,
+  repararPlanesIncompletosCore,
 } from "@/modules/recuperacion/services/plan-service";
+import { registrarReporteCore } from "@/modules/recuperacion/services/reporte-induccion-service";
 import * as evidenciaRepo from "@/modules/evidencias/repositories/evidencia-repository";
 
 const suite = hasTestDb ? describe : describe.skip;
@@ -24,20 +27,38 @@ suite("Recuperación — integración con PostgreSQL", () => {
     return c.id;
   }
 
-  async function createDiagnosticoFinalizado(colegioId: string, nivelCode: string | null, estado: "BORRADOR" | "FINALIZADO" = "FINALIZADO"): Promise<string> {
+  async function asignarAsesor(colegioId: string, username: string): Promise<string> {
+    const role = await prisma.role.create({ data: { code: `R-${username}`, name: `Asesor ${username}`, isSystem: true } });
+    const user = await prisma.user.create({ data: { username, name: username, passwordHash: "x", roleId: role.id, isActive: true } });
+    const profile = await prisma.asesorProfile.create({ data: { userId: user.id, maxColegios: 50 } });
+    await prisma.asignacionColegio.create({ data: { asesorProfileId: profile.id, colegioId, activo: true } });
+    return user.id;
+  }
+
+  async function createDiagnosticoFinalizado(colegioId: string, nivelCode: string | null): Promise<string> {
     const d = await prisma.diagnostico.create({
-      data: { colegioId, estado, escalaSnapshot: [], valorMaximoEscala: 4, nivelCode, nivelNombre: nivelCode },
+      data: { colegioId, estado: "FINALIZADO", escalaSnapshot: [], valorMaximoEscala: 4, nivelCode, nivelNombre: nivelCode, finalizadoAt: new Date() },
     });
     return d.id;
   }
 
   async function createInduccionConTareas(): Promise<string> {
     const ind = await prisma.induccion.create({
+      data: { code: "ONB", nombre: "Onboarding", activo: true, tareas: { create: [{ titulo: "Tarea A", orden: 0, peso: 1 }, { titulo: "Tarea B", orden: 1, peso: 1 }] } },
+    });
+    return ind.id;
+  }
+
+  async function createInduccionOficial(code: string, opts?: { activo?: boolean; tareas?: number }): Promise<string> {
+    const n = opts?.tareas ?? 1;
+    const ind = await prisma.induccion.create({
       data: {
-        code: "ONB",
-        nombre: "Onboarding",
-        activo: true,
-        tareas: { create: [{ titulo: "Tarea A", orden: 0, peso: 1 }, { titulo: "Tarea B", orden: 1, peso: 1 }] },
+        code,
+        nombre: `Inducción ${code}`,
+        descripcion: `Desc ${code}`,
+        activo: opts?.activo ?? true,
+        orden: 0,
+        tareas: { create: Array.from({ length: n }, (_, i) => ({ titulo: `T${code}-${i}`, orden: i, peso: 1 })) },
       },
     });
     return ind.id;
@@ -46,89 +67,146 @@ suite("Recuperación — integración con PostgreSQL", () => {
   beforeEach(async () => {
     await truncateAll();
   });
-
   afterAll(async () => {
     await disconnectTestPrisma();
   });
 
-  it("crea un plan desde un diagnóstico finalizado REGULAR", async () => {
+  it("un colegio recibe un plan operativo (con TODAS las inducciones activas + tareas; las inactivas no)", async () => {
+    await createInduccionOficial("AAA", { tareas: 2 });
+    await createInduccionOficial("BBB", { tareas: 1 });
+    await createInduccionOficial("CCC", { activo: false, tareas: 1 });
     const colegioId = await createColegio("Colegio A");
-    const diagnosticoId = await createDiagnosticoFinalizado(colegioId, "REGULAR");
-    const { id } = await crearPlanCore(prisma, { diagnosticoId, actorUserId: null });
+    const { id, creado } = await asegurarPlanColegioEnTx(prisma, { colegioId, actorUserId: null });
+    expect(creado).toBe(true);
     const plan = await prisma.planRecuperacion.findUniqueOrThrow({ where: { id } });
-    expect(plan.estado).toBe("ABIERTO");
+    expect(plan.estado).toBe("EN_PROGRESO");
     expect(plan.vigente).toBe(true);
+    expect(plan.diagnosticoId).toBeNull(); // el plan existe sin diagnóstico
+
+    const inds = await prisma.planInduccion.findMany({ where: { planId: id, deletedAt: null }, select: { code: true, descripcion: true, _count: { select: { tareas: true } } } });
+    expect(inds.map((i) => i.code).sort()).toEqual(["AAA", "BBB"]); // CCC inactiva no se copia
+    expect(inds.find((i) => i.code === "AAA")?._count.tareas).toBe(2);
+    expect(inds.find((i) => i.code === "AAA")?.descripcion).toBe("Desc AAA"); // snapshot de descripción
   });
 
-  it("rechaza crear plan si el diagnóstico no es REGULAR/CRITICO o no está finalizado", async () => {
+  it("idempotente por colegio: asegurar dos veces no duplica el plan", async () => {
     const colegioId = await createColegio("Colegio B");
-    const excelente = await createDiagnosticoFinalizado(colegioId, "EXCELENTE");
-    await expect(crearPlanCore(prisma, { diagnosticoId: excelente, actorUserId: null })).rejects.toThrow();
-
-    const colegioId2 = await createColegio("Colegio B2");
-    const borrador = await createDiagnosticoFinalizado(colegioId2, "REGULAR", "BORRADOR");
-    await expect(crearPlanCore(prisma, { diagnosticoId: borrador, actorUserId: null })).rejects.toThrow();
+    const r1 = await asegurarPlanColegioEnTx(prisma, { colegioId, actorUserId: null });
+    const r2 = await asegurarPlanColegioEnTx(prisma, { colegioId, actorUserId: null });
+    expect(r1.creado).toBe(true);
+    expect(r2.creado).toBe(false);
+    expect(r2.id).toBe(r1.id);
+    expect(await prisma.planRecuperacion.count({ where: { colegioId, vigente: true } })).toBe(1);
   });
 
-  it("impide planes activos duplicados para el mismo diagnóstico (índice único parcial)", async () => {
+  it("finalizar un diagnóstico NO crea un segundo plan: enlaza el último al plan existente", async () => {
     const colegioId = await createColegio("Colegio C");
-    const diagnosticoId = await createDiagnosticoFinalizado(colegioId, "CRITICO");
-    await crearPlanCore(prisma, { diagnosticoId, actorUserId: null });
-    await expect(crearPlanCore(prisma, { diagnosticoId, actorUserId: null })).rejects.toThrow();
+    const { id: planId } = await asegurarPlanColegioEnTx(prisma, { colegioId, actorUserId: null });
+    const diag = await createDiagnosticoFinalizado(colegioId, "REGULAR");
+    const r = await prisma.$transaction((tx) => generarPlanEnTx(tx, { colegioId, diagnosticoId: diag, nivelCode: "REGULAR", actorUserId: null }));
+    expect(r.creado).toBe(false);
+    expect(r.planId).toBe(planId);
+    expect(await prisma.planRecuperacion.count({ where: { colegioId, vigente: true } })).toBe(1);
+    expect((await prisma.planRecuperacion.findUniqueOrThrow({ where: { id: planId } })).diagnosticoId).toBe(diag); // enlazado, sin duplicar
   });
 
-  it("dos creaciones concurrentes para el mismo diagnóstico → 1 ok, 1 rechazada", async () => {
+  it("dos creaciones concurrentes para el mismo colegio → un solo plan", async () => {
     const colegioId = await createColegio("Colegio D");
-    const diagnosticoId = await createDiagnosticoFinalizado(colegioId, "CRITICO");
-    const results = await Promise.allSettled([
-      crearPlanCore(prisma, { diagnosticoId, actorUserId: null }),
-      crearPlanCore(prisma, { diagnosticoId, actorUserId: null }),
+    await Promise.allSettled([
+      asegurarPlanColegioEnTx(prisma, { colegioId, actorUserId: null }),
+      asegurarPlanColegioEnTx(prisma, { colegioId, actorUserId: null }),
     ]);
-    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
-    expect(results.filter((r) => r.status === "rejected")).toHaveLength(1);
-    expect(await prisma.planRecuperacion.count({ where: { diagnosticoId, vigente: true } })).toBe(1);
+    expect(await prisma.planRecuperacion.count({ where: { colegioId, vigente: true } })).toBe(1);
+  });
+
+  it("fija como responsable al asesor con asignación activa; sin asesor queda sin responsable", async () => {
+    const colegioId = await createColegio("Con asesor");
+    const userId = await asignarAsesor(colegioId, "ases-r");
+    const { id } = await asegurarPlanColegioEnTx(prisma, { colegioId, actorUserId: null });
+    expect((await prisma.planRecuperacion.findUniqueOrThrow({ where: { id } })).responsableUserId).toBe(userId);
+
+    const colegio2 = await createColegio("Sin asesor");
+    const { id: id2 } = await asegurarPlanColegioEnTx(prisma, { colegioId: colegio2, actorUserId: null });
+    expect((await prisma.planRecuperacion.findUniqueOrThrow({ where: { id: id2 } })).responsableUserId).toBeNull();
+  });
+
+  it("cambiar la plantilla NO altera el plan ya creado (snapshots independientes)", async () => {
+    const induccionId = await createInduccionOficial("DDD", { tareas: 2 });
+    const colegioId = await createColegio("Indep");
+    const { id: planId } = await asegurarPlanColegioEnTx(prisma, { colegioId, actorUserId: null });
+    const pi = await prisma.planInduccion.findFirstOrThrow({ where: { planId, code: "DDD" } });
+    const tareasAntes = await prisma.tareaPlan.count({ where: { planInduccionId: pi.id, deletedAt: null } });
+
+    await prisma.induccion.update({ where: { id: induccionId }, data: { nombre: "RENOMBRADA" } });
+    await prisma.tareaInduccion.updateMany({ where: { induccionId }, data: { deletedAt: new Date() } });
+    await prisma.tareaInduccion.create({ data: { induccionId, titulo: "Nueva plantilla", orden: 9, peso: 1 } });
+
+    const piDespues = await prisma.planInduccion.findUniqueOrThrow({ where: { id: pi.id } });
+    expect(piDespues.nombre).toBe("Inducción DDD"); // snapshot intacto
+    expect(await prisma.tareaPlan.count({ where: { planInduccionId: pi.id, deletedAt: null } })).toBe(tareasAntes);
+  });
+
+  it("reparación idempotente: crea plan a colegios sin uno y agrega inducciones oficiales faltantes", async () => {
+    const sinPlan = await createColegio("Sin plan");
+    await createInduccionOficial("EEE", { tareas: 2 });
+    await createInduccionOficial("FFF", { tareas: 1 });
+
+    const r1 = await repararPlanesIncompletosCore(prisma, null);
+    expect(r1.planesCreados).toBe(1);
+    const plan = await prisma.planRecuperacion.findFirstOrThrow({ where: { colegioId: sinPlan, vigente: true } });
+    expect(await prisma.planInduccion.count({ where: { planId: plan.id, deletedAt: null } })).toBe(2);
+
+    // Idempotente: no crea ni agrega nada en una segunda corrida.
+    const r2 = await repararPlanesIncompletosCore(prisma, null);
+    expect(r2.planesCreados).toBe(0);
+    expect(r2.induccionesAgregadas).toBe(0);
   });
 
   it("recalcula el progreso ponderado al cambiar el avance de una tarea", async () => {
     const colegioId = await createColegio("Colegio E");
-    const diagnosticoId = await createDiagnosticoFinalizado(colegioId, "REGULAR");
-    const { id: planId } = await crearPlanCore(prisma, { diagnosticoId, actorUserId: null });
+    const { id: planId } = await asegurarPlanColegioEnTx(prisma, { colegioId, actorUserId: null });
     const induccionId = await createInduccionConTareas();
     const { id: planInduccionId } = await agregarInduccionCore(prisma, { planId, induccionId, actorUserId: null });
-
     const tareas = await prisma.tareaPlan.findMany({ where: { planInduccionId, deletedAt: null }, orderBy: { orden: "asc" } });
     expect(tareas).toHaveLength(2);
 
     await cambiarAvanceCore(prisma, { tareaId: tareas[0].id, avance: 100, actorUserId: null });
-    const ind = await prisma.planInduccion.findUniqueOrThrow({ where: { id: planInduccionId } });
-    const plan = await prisma.planRecuperacion.findUniqueOrThrow({ where: { id: planId } });
-    expect(Number(ind.progreso)).toBe(50); // (100*1 + 0*1)/2
-    expect(Number(plan.progreso)).toBe(50); // única inducción
+    expect(Number((await prisma.planInduccion.findUniqueOrThrow({ where: { id: planInduccionId } })).progreso)).toBe(50);
+    expect(Number((await prisma.planRecuperacion.findUniqueOrThrow({ where: { id: planId } })).progreso)).toBe(50);
   });
 
-  it("respeta la máquina de estados del plan", async () => {
-    const colegioId = await createColegio("Colegio F");
-    const diagnosticoId = await createDiagnosticoFinalizado(colegioId, "REGULAR");
-    const { id: planId } = await crearPlanCore(prisma, { diagnosticoId, actorUserId: null });
+  it("solo permite cerrar el plan cuando TODAS las inducciones están completas (100% + reporte mínimo)", async () => {
+    const colegioId = await createColegio("Cierre");
+    const userId = await asignarAsesor(colegioId, "ases-c");
+    const { id: planId } = await asegurarPlanColegioEnTx(prisma, { colegioId, actorUserId: null });
+    const induccionId = await createInduccionConTareas();
+    const { id: piId } = await agregarInduccionCore(prisma, { planId, induccionId, actorUserId: null });
+    const tareas = await prisma.tareaPlan.findMany({ where: { planInduccionId: piId } });
 
-    await cambiarEstadoCore(prisma, { planId, estado: "EN_PROGRESO", actorUserId: null });
+    // Incompleto → no cierra.
+    await expect(cambiarEstadoCore(prisma, { planId, estado: "CERRADO", actorUserId: null })).rejects.toThrow();
+
+    for (const t of tareas) await cambiarAvanceCore(prisma, { tareaId: t.id, avance: 100, actorUserId: null });
+    await registrarReporteCore(prisma, { planInduccionId: piId, registroHelpdesk: "HD", capturaUrl: "https://x/c.png", acuerdosCierre: "ok", proximaAccion: "fin", proximaFecha: "2026-07-01", cerrar: true, creadoPorUserId: userId });
     await cambiarEstadoCore(prisma, { planId, estado: "CERRADO", actorUserId: null });
     const cerrado = await prisma.planRecuperacion.findUniqueOrThrow({ where: { id: planId } });
     expect(cerrado.estado).toBe("CERRADO");
     expect(cerrado.vigente).toBe(false);
     expect(cerrado.cerradoAt).not.toBeNull();
+  });
 
-    // Transición incompatible desde CERRADO.
+  it("no permite transiciones desde un estado terminal", async () => {
+    const colegioId = await createColegio("Colegio F");
+    const { id: planId } = await asegurarPlanColegioEnTx(prisma, { colegioId, actorUserId: null });
+    await cambiarEstadoCore(prisma, { planId, estado: "CANCELADO", actorUserId: null });
     await expect(cambiarEstadoCore(prisma, { planId, estado: "EN_PROGRESO", actorUserId: null })).rejects.toThrow();
   });
 
   it("una tarea no pertenece a un plan distinto (evidencias)", async () => {
     const colegioA = await createColegio("Colegio G");
     const colegioB = await createColegio("Colegio H");
-    const diagA = await createDiagnosticoFinalizado(colegioA, "REGULAR");
-    const diagB = await createDiagnosticoFinalizado(colegioB, "REGULAR");
-    const { id: planA } = await crearPlanCore(prisma, { diagnosticoId: diagA, actorUserId: null });
-    const { id: planB } = await crearPlanCore(prisma, { diagnosticoId: diagB, actorUserId: null });
+    const { id: planA } = await asegurarPlanColegioEnTx(prisma, { colegioId: colegioA, actorUserId: null });
+    const { id: planB } = await asegurarPlanColegioEnTx(prisma, { colegioId: colegioB, actorUserId: null });
     const induccionId = await createInduccionConTareas();
     const { id: planInduccionA } = await agregarInduccionCore(prisma, { planId: planA, induccionId, actorUserId: null });
     const tareaA = await prisma.tareaPlan.findFirstOrThrow({ where: { planInduccionId: planInduccionA } });
@@ -139,8 +217,7 @@ suite("Recuperación — integración con PostgreSQL", () => {
 
   it("la evidencia guarda solo metadatos (sin binarios en PostgreSQL)", async () => {
     const colegioId = await createColegio("Colegio I");
-    const diagnosticoId = await createDiagnosticoFinalizado(colegioId, "REGULAR");
-    const { id: planId } = await crearPlanCore(prisma, { diagnosticoId, actorUserId: null });
+    const { id: planId } = await asegurarPlanColegioEnTx(prisma, { colegioId, actorUserId: null });
     const { id } = await evidenciaRepo.createEvidencia(prisma, {
       planId,
       tareaId: null,
@@ -152,20 +229,6 @@ suite("Recuperación — integración con PostgreSQL", () => {
     });
     const ev = await evidenciaRepo.getById(id, prisma);
     expect(ev?.storageKey).toBe("clave-aleatoria.pdf");
-    expect(ev?.tipoMime).toBe("application/pdf");
-    // Solo metadatos: el registro expone storageKey/tipoMime, nunca el contenido binario.
     expect(Object.keys(ev ?? {})).not.toContain("data");
-  });
-
-  it("aislamiento: un asesor no puede crear plan en un colegio no asignado", async () => {
-    const role = await prisma.role.create({ data: { code: "ASESOR", name: "Asesor", isSystem: true } });
-    const user = await prisma.user.create({ data: { username: "ases1", name: "Asesor 1", passwordHash: "x", roleId: role.id, isActive: true } });
-    const profile = await prisma.asesorProfile.create({ data: { userId: user.id, maxColegios: 50 } });
-    const colegioId = await createColegio("No asignado");
-    const diagnosticoId = await createDiagnosticoFinalizado(colegioId, "REGULAR");
-
-    await expect(
-      crearPlanCore(prisma, { diagnosticoId, actorUserId: user.id, restrictToAsesorProfileId: profile.id }),
-    ).rejects.toThrow();
   });
 });

@@ -19,3 +19,4 @@ export const resolverSchema = z.object({
 export const comentarSchema = z.object({ comentario: z.string().trim().min(1, "El comentario es obligatorio.").max(4000) });
 export const cambiarPrioridadSchema = z.object({ prioridadId: z.string().trim().min(1) });
 export const cambiarCategoriaSchema = z.object({ categoriaId: z.string().trim().min(1) });
+export const reabrirSchema = z.object({ motivo: z.string().trim().min(3, "El motivo de reapertura es obligatorio.").max(2000) });

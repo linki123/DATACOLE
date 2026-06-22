@@ -27,6 +27,7 @@ function colegioOrderBy(sort?: ColegioSort) {
 }
 
 export type ColegioWriteData = {
+  codigo?: string;
   nombre: string;
   urlInstancia?: string;
   estadoId?: string;
@@ -41,6 +42,7 @@ export type ColegioWriteData = {
 // Los campos opcionales ausentes se persisten como null (edición = reemplazo).
 function toData(d: ColegioWriteData) {
   return {
+    codigo: d.codigo ?? null,
     nombre: d.nombre,
     urlInstancia: d.urlInstancia ?? null,
     estadoId: d.estadoId ?? null,
@@ -73,6 +75,7 @@ export async function findColegioDetail(
     },
     select: {
       id: true,
+      codigo: true,
       nombre: true,
       urlInstancia: true,
       estadoId: true,
@@ -102,6 +105,7 @@ export async function findColegioDetail(
   const activa = colegio.asignaciones[0];
   return {
     id: colegio.id,
+    codigo: colegio.codigo,
     nombre: colegio.nombre,
     urlInstancia: colegio.urlInstancia,
     estadoId: colegio.estadoId,
@@ -165,6 +169,7 @@ export async function listColegios(
       where,
       select: {
         id: true,
+        codigo: true,
         nombre: true,
         ciudad: true,
         activo: true,
@@ -182,6 +187,27 @@ export async function listColegios(
 
 export async function createColegio(db: DbClient, data: ColegioWriteData): Promise<{ id: string }> {
   return db.colegio.create({ data: toData(data), select: { id: true } });
+}
+
+/** Busca un colegio por su `codigo` estable (clave de idempotencia de la importación). */
+export async function findByCodigo(
+  db: DbClient,
+  codigo: string,
+): Promise<{ id: string; nombre: string; deletedAt: Date | null } | null> {
+  return db.colegio.findUnique({ where: { codigo }, select: { id: true, nombre: true, deletedAt: true } });
+}
+
+/** Trae en lote los colegios existentes por `codigo` (para la vista previa de importación). */
+export async function findManyByCodigos(
+  db: DbClient,
+  codigos: string[],
+): Promise<Map<string, { id: string; nombre: string; deletedAt: Date | null }>> {
+  if (codigos.length === 0) return new Map();
+  const rows = await db.colegio.findMany({
+    where: { codigo: { in: codigos } },
+    select: { id: true, codigo: true, nombre: true, deletedAt: true },
+  });
+  return new Map(rows.filter((r) => r.codigo).map((r) => [r.codigo as string, { id: r.id, nombre: r.nombre, deletedAt: r.deletedAt }]));
 }
 
 export async function updateColegio(db: DbClient, id: string, data: ColegioWriteData): Promise<void> {

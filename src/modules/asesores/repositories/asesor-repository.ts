@@ -95,6 +95,53 @@ export async function listAsesores(db: DbClient = prisma): Promise<AsesorResumen
   }));
 }
 
+/**
+ * Resuelve un asesor por username o correo (para la importación masiva). Devuelve el
+ * usuario + su perfil (si existe) con datos de validez; la validación de negocio
+ * (activo, rol, perfil, límite) la hace el servicio. `null` si no existe el usuario.
+ */
+export async function findAsesorParaImport(
+  identificador: string,
+  db: DbClient = prisma,
+): Promise<{
+  userId: string;
+  name: string;
+  username: string;
+  isActive: boolean;
+  userDeleted: boolean;
+  roleCode: string | null;
+  profileId: string | null;
+  profileDeleted: boolean;
+  maxColegios: number | null;
+} | null> {
+  const ident = identificador.trim();
+  if (!ident) return null;
+  const user = await db.user.findFirst({
+    where: { OR: [{ username: ident }, { email: ident.toLowerCase() }] },
+    select: {
+      id: true,
+      name: true,
+      username: true,
+      isActive: true,
+      deletedAt: true,
+      role: { select: { code: true } },
+      asesorProfile: { select: { id: true, deletedAt: true, maxColegios: true } },
+    },
+  });
+  if (!user) return null;
+  return {
+    userId: user.id,
+    name: user.name,
+    username: user.username,
+    isActive: user.isActive,
+    userDeleted: user.deletedAt !== null,
+    roleCode: user.role.code,
+    profileId: user.asesorProfile?.id ?? null,
+    profileDeleted: user.asesorProfile != null && user.asesorProfile.deletedAt !== null,
+    maxColegios: user.asesorProfile?.maxColegios ?? null,
+  };
+}
+
 export async function createProfile(db: DbClient, userId: string): Promise<void> {
   await db.asesorProfile.create({ data: { userId } });
 }

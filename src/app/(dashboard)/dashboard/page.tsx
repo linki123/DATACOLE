@@ -45,9 +45,11 @@ export default async function DashboardHomePage({ searchParams }: { searchParams
     hasPermission(user, "usuarios.ver") && { href: "/usuarios", title: "Usuarios", description: "Gestiona usuarios, roles y perfiles de asesor." },
     hasPermission(user, "colegios.ver") && { href: "/colegios", title: "Colegios", description: "Administra colegios, estado y datos de contacto." },
     hasPermission(user, "asesores.ver") && { href: "/asesores", title: "Asesores", description: "Carga, semáforo y asignación de colegios." },
+    hasPermission(user, "recuperacion.ver") && { href: "/recuperacion", title: "Recuperación", description: "Matriz de seguimiento de inducciones por colegio." },
     hasPermission(user, "tickets.ver") && { href: "/tickets", title: "Tickets", description: "Mesa de acuerdos: estados, SLA y seguimiento." },
     hasPermission(user, "notificaciones.ver") && { href: "/alertas", title: "Notificaciones", description: "Alertas operativas dirigidas a ti." },
-    hasPermission(user, "configuracion.gestionar") && { href: "/configuracion/diagnostico", title: "Configuración", description: "Diagnóstico, recuperación, CRM, tickets y alertas." },
+    hasPermission(user, "reportes.exportar") && { href: "/reportes", title: "Reportes", description: "Exporta colegios, diagnósticos, CRM, tickets y ejecutivo en PDF/Excel." },
+    hasPermission(user, "configuracion.gestionar") && { href: "/configuracion/diagnostico", title: "Configuración", description: "Diagnóstico, recuperación, CRM, tickets, alertas, estados y semáforo." },
     { href: "/perfil/seguridad", title: "Mi seguridad", description: "Cambia tu contraseña." },
   ].filter((c): c is Card => Boolean(c));
 

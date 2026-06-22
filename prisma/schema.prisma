@@ -135,6 +135,9 @@ model EstadoColegio {
 
 model Colegio {
   id                String    @id @default(cuid())
+  // Identificador institucional ESTABLE (opcional). Sirve de clave para la importación
+  // masiva idempotente: reimportar el mismo `codigo` actualiza, no duplica.
+  codigo            String?   @unique
   nombre            String
   urlInstancia      String?
   estadoId          String?
@@ -406,10 +409,11 @@ model EstadoTarea {
 model PlanRecuperacion {
   id                String     @id @default(cuid())
   colegioId         String
-  diagnosticoId     String
+  // El plan se crea al REGISTRAR el colegio (no depende de un diagnóstico); cuando se
+  // finaliza un diagnóstico se enlaza el último aquí, sin crear un segundo plan.
+  diagnosticoId     String?
   estado            EstadoPlan @default(ABIERTO)
-  // `vigente` permite un índice único parcial gestionado por Prisma:
-  // un solo plan activo (no cerrado/cancelado/eliminado) por diagnóstico.
+  // `vigente` permite un índice único parcial gestionado por Prisma.
   vigente           Boolean    @default(true)
   responsableUserId String?
   objetivo          String?
@@ -425,11 +429,13 @@ model PlanRecuperacion {
   deletedAt         DateTime?
 
   colegio     Colegio         @relation(fields: [colegioId], references: [id], onDelete: Restrict)
-  diagnostico Diagnostico     @relation(fields: [diagnosticoId], references: [id], onDelete: Restrict)
+  diagnostico Diagnostico?    @relation(fields: [diagnosticoId], references: [id], onDelete: Restrict)
   inducciones PlanInduccion[]
   evidencias  EvidenciaPlan[]
 
-  @@unique([diagnosticoId], map: "PlanRecuperacion_diagnostico_vigente_unico", where: { vigente: true })
+  // Garantía de un solo plan ACTIVO por COLEGIO (el plan pertenece al colegio). El plan
+  // puede NO tener diagnóstico (se crea en el alta), por eso no se restringe por diagnóstico.
+  @@unique([colegioId], map: "PlanRecuperacion_colegio_vigente_unico", where: { vigente: true })
   @@index([colegioId])
   @@index([diagnosticoId])
   @@index([estado])
@@ -442,6 +448,7 @@ model PlanInduccion {
   induccionId String? // referencia informativa al catálogo
   code        String // snapshot del code de la inducción
   nombre      String // snapshot del nombre
+  descripcion String? // snapshot de la descripción de la plantilla
   orden       Int       @default(0)
   peso        Int       @default(1)
   progreso    Decimal   @default(0) @db.Decimal(5, 2)
@@ -449,11 +456,43 @@ model PlanInduccion {
   updatedAt   DateTime  @updatedAt
   deletedAt   DateTime?
 
-  plan      PlanRecuperacion @relation(fields: [planId], references: [id], onDelete: Cascade)
-  induccion Induccion?       @relation(fields: [induccionId], references: [id], onDelete: SetNull)
+  plan      PlanRecuperacion   @relation(fields: [planId], references: [id], onDelete: Cascade)
+  induccion Induccion?         @relation(fields: [induccionId], references: [id], onDelete: SetNull)
   tareas    TareaPlan[]
+  reportes  ReporteInduccion[]
 
   @@index([planId])
+  @@index([deletedAt])
+}
+
+// Reporte/seguimiento PROPIO de cada inducción del plan (con historial: varios por
+// inducción). Independiente entre inducciones y colegios. No reemplaza el avance de
+// las tareas: lo complementa (campos del prototipo Helpdesk/Captura/Grabación...).
+enum EstadoReporteInduccion {
+  EN_PROGRESO
+  CERRADO
+}
+
+model ReporteInduccion {
+  id                String                 @id @default(cuid())
+  planInduccionId   String
+  responsableUserId String?
+  registroHelpdesk  String?
+  capturaUrl        String?
+  grabacionUrl      String?
+  acuerdosCierre    String?
+  proximaAccion     String?
+  proximaFecha      DateTime?
+  observaciones     String?
+  estado            EstadoReporteInduccion @default(EN_PROGRESO)
+  creadoPorUserId   String?
+  createdAt         DateTime               @default(now())
+  updatedAt         DateTime               @updatedAt
+  deletedAt         DateTime?
+
+  planInduccion PlanInduccion @relation(fields: [planInduccionId], references: [id], onDelete: Cascade)
+
+  @@index([planInduccionId, createdAt])
   @@index([deletedAt])
 }
 
@@ -968,4 +1007,38 @@ model JobLock {
   lockedUntil DateTime
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
+}
+
+// =====================================================================
+// Fase 10 — Configuración del semáforo + rate limiting
+// =====================================================================
+
+// Configuración administrable del semáforo de carga de asesores. `code` estable
+// y único garantiza una sola configuración activa por propósito (ASESOR_CARGA_DEFAULT).
+// El cálculo del nivel sigue siendo una función pura que recibe esta configuración.
+model ConfiguracionSemaforo {
+  id                      String   @id @default(cuid())
+  code                    String   @unique // p. ej. ASESOR_CARGA_DEFAULT
+  umbralProximoPorcentaje Int      @default(90) // 1..99 — % del máximo a partir del cual está "próximo"
+  createdAt               DateTime @default(now())
+  updatedAt               DateTime @updatedAt
+}
+
+// Rate limiting respaldado en PostgreSQL (multi-instancia, incremento atómico vía
+// INSERT ... ON CONFLICT). NUNCA almacena IP, usuario ni contraseña en claro: solo
+// `keyHash` (HMAC de acción+identificador con un secreto independiente). El bucket
+// se identifica por (acción, keyHash, inicio de ventana); las filas expiradas se
+// purgan de forma oportunista (ver job-repository) y por el índice de expiración.
+model RateLimit {
+  id          String   @id @default(cuid())
+  action      String // p. ej. "login", "login:user", "reportes", "jobs"
+  keyHash     String // HMAC del identificador (IP/usuario), nunca en claro
+  windowStart DateTime
+  count       Int      @default(0)
+  expiresAt   DateTime
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([action, keyHash, windowStart])
+  @@index([expiresAt])
 }

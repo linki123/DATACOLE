@@ -14,6 +14,7 @@ export type ErrorCode =
   | "NOT_FOUND"
   | "CONFLICT"
   | "LIMITE_ASESOR"
+  | "RATE_LIMITED"
   | "INTERNAL";
 
 export class AppError extends Error {

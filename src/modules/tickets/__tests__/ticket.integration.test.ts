@@ -23,6 +23,9 @@ suite("Tickets / SLA — integración", () => {
   }
   async function createUser(username: string, isActive = true): Promise<string> {
     const role = await prisma.role.upsert({ where: { name: "Asesor" }, update: {}, create: { code: "ASESOR", name: "Asesor", isSystem: true } });
+    // El rol debe estar autorizado para atender tickets (asignarCore valida al responsable).
+    const perm = await prisma.permission.upsert({ where: { code: "tickets.gestionar" }, update: {}, create: { code: "tickets.gestionar" } });
+    await prisma.rolePermission.upsert({ where: { roleId_permissionId: { roleId: role.id, permissionId: perm.id } }, update: {}, create: { roleId: role.id, permissionId: perm.id } });
     const u = await prisma.user.create({ data: { username, name: username, passwordHash: "x", roleId: role.id, isActive } });
     return u.id;
   }

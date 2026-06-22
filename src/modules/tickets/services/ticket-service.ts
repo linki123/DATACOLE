@@ -161,14 +161,48 @@ async function fijarPrimeraRespuesta(tx: DbClient, id: string, actor: Actor, aho
   }
 }
 
+/** Asignación/reasignación a OTRO usuario (jefatura). Valida que el destino sea un responsable válido. */
 export async function asignarCore(client: PrismaClient, input: { id: string; asignadoUserId: string } & Actor & Restrict, ahora: Date = new Date()): Promise<void> {
   const ticket = await acceso(client, input.id, input.restrictToAsesorProfileId);
   if (esTerminal(ticket.estado) || ticket.estado === "RESUELTO") throw new ConflictError("No se puede asignar un ticket en su estado actual.");
-  if (!(await repo.findUsuarioActivo(input.asignadoUserId, client))) throw new ValidationError("El responsable no es un usuario activo.");
+  if (!(await repo.findUsuarioAsignable(input.asignadoUserId, client))) throw new ValidationError("El responsable no es un usuario activo autorizado para atender tickets.");
   await client.$transaction(async (tx) => {
+    const previo = ticket.asignadoUserId;
     const count = ticket.estado === "ABIERTO" ? await repo.asignarDesdeAbierto(tx, input.id, input.asignadoUserId, ahora) : await repo.reasignar(tx, input.id, input.asignadoUserId);
     if (count === 0) throw new ConflictError("El ticket cambió de estado; recarga e intenta de nuevo.");
-    await repo.registrarEvento(tx, { ticketId: input.id, autorUserId: input.actorUserId, autorNombre: input.actorNombre, tipo: "ASIGNACION", despues: { asignadoUserId: input.asignadoUserId } });
+    await repo.registrarEvento(tx, { ticketId: input.id, autorUserId: input.actorUserId, autorNombre: input.actorNombre, tipo: "ASIGNACION", antes: previo ? { asignadoUserId: previo } : null, despues: { asignadoUserId: input.asignadoUserId } });
+    await recordAudit(tx, { actorUserId: input.actorUserId, action: "UPDATE", entity: "Ticket", entityId: input.id, before: { asignadoUserId: previo }, after: { asignadoUserId: input.asignadoUserId } });
+  }, TX_OPTS);
+}
+
+/**
+ * Autoasignación («Tomar ticket»). Segura ante concurrencia: solo gana si el ticket
+ * está ABIERTO y SIN responsable. Idempotente si ya está asignado al mismo usuario.
+ * El responsable es SIEMPRE el usuario autenticado (no se acepta otro id).
+ */
+export async function tomarCore(client: PrismaClient, input: { id: string; userId: string; actorNombre: string | null } & Restrict, ahora: Date = new Date()): Promise<void> {
+  const ticket = await acceso(client, input.id, input.restrictToAsesorProfileId);
+  // Idempotente: ya es suyo (asignado/en progreso) → no duplica eventos.
+  if ((ticket.estado === "ASIGNADO" || ticket.estado === "EN_PROGRESO") && ticket.asignadoUserId === input.userId) return;
+  if (ticket.asignadoUserId && ticket.asignadoUserId !== input.userId) throw new ConflictError("El ticket ya está asignado a otra persona.");
+  if (ticket.estado !== "ABIERTO") throw new ConflictError("Solo se puede tomar un ticket disponible (abierto y sin responsable).");
+  await client.$transaction(async (tx) => {
+    const count = await repo.tomarSiDisponible(tx, input.id, input.userId, ahora);
+    if (count === 0) throw new ConflictError("Otro usuario tomó el ticket primero. Recarga e intenta de nuevo.");
+    await repo.registrarEvento(tx, { ticketId: input.id, autorUserId: input.userId, autorNombre: input.actorNombre, tipo: "ASIGNACION", despues: { asignadoUserId: input.userId } });
+  }, TX_OPTS);
+}
+
+/** Retira el responsable (jefatura): vuelve el ticket a ABIERTO sin responsable. */
+export async function retirarAsignacionCore(client: PrismaClient, input: { id: string } & Actor & Restrict): Promise<void> {
+  const ticket = await acceso(client, input.id, input.restrictToAsesorProfileId);
+  if (!ticket.asignadoUserId) return; // idempotente
+  if (esTerminal(ticket.estado) || ticket.estado === "RESUELTO") throw new ConflictError("No se puede retirar el responsable en el estado actual.");
+  await client.$transaction(async (tx) => {
+    const count = await repo.retirarAsignacion(tx, input.id);
+    if (count === 0) throw new ConflictError("El ticket cambió de estado; recarga e intenta de nuevo.");
+    await repo.registrarEvento(tx, { ticketId: input.id, autorUserId: input.actorUserId, autorNombre: input.actorNombre, tipo: "ASIGNACION", antes: { asignadoUserId: ticket.asignadoUserId }, despues: { asignadoUserId: null } });
+    await recordAudit(tx, { actorUserId: input.actorUserId, action: "UPDATE", entity: "Ticket", entityId: input.id, before: { asignadoUserId: ticket.asignadoUserId }, after: { asignadoUserId: null } });
   }, TX_OPTS);
 }
 
@@ -209,13 +243,15 @@ export async function cerrarCore(client: PrismaClient, input: { id: string } & A
   }, TX_OPTS);
 }
 
-export async function reabrirCore(client: PrismaClient, input: { id: string } & Actor & Restrict): Promise<void> {
+/** Reapertura administrativa (jefatura): exige motivo, RESUELTO → EN_PROGRESO, evento + auditoría. */
+export async function reabrirCore(client: PrismaClient, input: { id: string; motivo: string } & Actor & Restrict): Promise<void> {
+  if (!input.motivo || !input.motivo.trim()) throw new ValidationError("El motivo de reapertura es obligatorio.");
   await acceso(client, input.id, input.restrictToAsesorProfileId);
   await client.$transaction(async (tx) => {
     const count = await repo.reabrir(tx, input.id);
     if (count === 0) throw new ConflictError("Solo puede reabrirse un ticket resuelto.");
-    await repo.registrarEvento(tx, { ticketId: input.id, autorUserId: input.actorUserId, autorNombre: input.actorNombre, tipo: "REAPERTURA", antes: { estado: "RESUELTO" }, despues: { estado: "EN_PROGRESO" } });
-    await recordAudit(tx, { actorUserId: input.actorUserId, action: "UPDATE", entity: "Ticket", entityId: input.id, after: { estado: "EN_PROGRESO", reabierto: true } });
+    await repo.registrarEvento(tx, { ticketId: input.id, autorUserId: input.actorUserId, autorNombre: input.actorNombre, tipo: "REAPERTURA", comentario: input.motivo, antes: { estado: "RESUELTO" }, despues: { estado: "EN_PROGRESO" } });
+    await recordAudit(tx, { actorUserId: input.actorUserId, action: "UPDATE", entity: "Ticket", entityId: input.id, after: { estado: "EN_PROGRESO", reabierto: true, motivo: input.motivo } });
   }, TX_OPTS);
 }
 
@@ -231,7 +267,8 @@ export async function cancelarCore(client: PrismaClient, input: { id: string } &
 
 export async function comentarCore(client: PrismaClient, input: { id: string; comentario: string } & Actor & Restrict, ahora: Date = new Date()): Promise<void> {
   const ticket = await acceso(client, input.id, input.restrictToAsesorProfileId);
-  if (ticket.estado === "CANCELADO") throw new ConflictError("No se puede comentar un ticket cancelado.");
+  // RESUELTO/CERRADO/CANCELADO son de solo lectura: no se comenta (reapertura es de jefatura).
+  if (esTerminal(ticket.estado) || ticket.estado === "RESUELTO") throw new ConflictError("No se puede comentar un ticket resuelto o cerrado.");
   await client.$transaction(async (tx) => {
     await repo.registrarEvento(tx, { ticketId: input.id, autorUserId: input.actorUserId, autorNombre: input.actorNombre, tipo: "COMENTARIO", comentario: input.comentario });
     // Primer comentario del responsable cuenta como primera respuesta.
@@ -243,7 +280,7 @@ export async function comentarCore(client: PrismaClient, input: { id: string; co
 
 export async function cambiarPrioridadCore(client: PrismaClient, input: { id: string; prioridadId: string } & Actor & Restrict): Promise<void> {
   const ticket = await acceso(client, input.id, input.restrictToAsesorProfileId);
-  if (esTerminal(ticket.estado)) throw new ConflictError("No se modifica la prioridad de un ticket terminal.");
+  if (esTerminal(ticket.estado) || ticket.estado === "RESUELTO") throw new ConflictError("No se modifica la prioridad de un ticket resuelto o terminal.");
   if (!(await repo.findPrioridadActiva(input.prioridadId, client))) throw new ValidationError("La prioridad no existe o está inactiva.");
   await client.$transaction(async (tx) => {
     await repo.setPrioridad(tx, input.id, input.prioridadId);
@@ -253,7 +290,7 @@ export async function cambiarPrioridadCore(client: PrismaClient, input: { id: st
 
 export async function cambiarCategoriaCore(client: PrismaClient, input: { id: string; categoriaId: string } & Actor & Restrict): Promise<void> {
   const ticket = await acceso(client, input.id, input.restrictToAsesorProfileId);
-  if (esTerminal(ticket.estado)) throw new ConflictError("No se modifica la categoría de un ticket terminal.");
+  if (esTerminal(ticket.estado) || ticket.estado === "RESUELTO") throw new ConflictError("No se modifica la categoría de un ticket resuelto o terminal.");
   if (!(await repo.findCategoriaActiva(input.categoriaId, client))) throw new ValidationError("La categoría no existe o está inactiva.");
   await client.$transaction(async (tx) => {
     await repo.setCategoria(tx, input.id, input.categoriaId);
@@ -287,10 +324,20 @@ export async function crearTicket(input: CrearTicketInput): Promise<{ id: string
   });
 }
 
-export async function asignarTicket(id: string, asignadoUserId: string): Promise<void> {
+export async function tomarTicket(id: string): Promise<void> {
   const actor = await requirePermission("tickets.gestionar");
   const restrictToAsesorProfileId = await restriccionDe(actor);
+  await tomarCore(prisma, { id, userId: actor.id, actorNombre: actor.name, restrictToAsesorProfileId });
+}
+export async function asignarTicket(id: string, asignadoUserId: string): Promise<void> {
+  const actor = await requirePermission("tickets.asignar");
+  const restrictToAsesorProfileId = await restriccionDe(actor);
   await asignarCore(prisma, { id, asignadoUserId, ...actorDe(actor), restrictToAsesorProfileId });
+}
+export async function retirarAsignacionTicket(id: string): Promise<void> {
+  const actor = await requirePermission("tickets.asignar");
+  const restrictToAsesorProfileId = await restriccionDe(actor);
+  await retirarAsignacionCore(prisma, { id, ...actorDe(actor), restrictToAsesorProfileId });
 }
 export async function iniciarTicket(id: string): Promise<void> {
   const actor = await requirePermission("tickets.gestionar");
@@ -307,10 +354,10 @@ export async function cerrarTicket(id: string): Promise<void> {
   const restrictToAsesorProfileId = await restriccionDe(actor);
   await cerrarCore(prisma, { id, ...actorDe(actor), restrictToAsesorProfileId });
 }
-export async function reabrirTicket(id: string): Promise<void> {
+export async function reabrirTicket(id: string, motivo: string): Promise<void> {
   const actor = await requirePermission("tickets.cerrar");
   const restrictToAsesorProfileId = await restriccionDe(actor);
-  await reabrirCore(prisma, { id, ...actorDe(actor), restrictToAsesorProfileId });
+  await reabrirCore(prisma, { id, motivo, ...actorDe(actor), restrictToAsesorProfileId });
 }
 export async function cancelarTicket(id: string): Promise<void> {
   const actor = await requirePermission("tickets.cerrar");
@@ -340,8 +387,9 @@ export async function getCatalogosTicket(): Promise<{ categorias: { id: string; 
 }
 
 export async function getUsuariosAsignables(): Promise<{ id: string; name: string }[]> {
-  await requirePermission("tickets.gestionar");
-  return repo.listUsuariosActivos(prisma);
+  await requirePermission("tickets.asignar");
+  // Solo responsables válidos: activos, no eliminados y con rol autorizado para atender tickets.
+  return repo.listUsuariosAtienden(prisma);
 }
 
 export async function getColegiosParaTicket(): Promise<{ id: string; nombre: string }[]> {

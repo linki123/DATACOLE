@@ -1,17 +1,18 @@
 "use server";
 
-import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { failFromError, zodFieldErrors } from "@/lib/action-helpers";
 import {
   agregarInduccionSchema,
   avanceSchema,
   cambiarEstadoSchema,
-  crearPlanSchema,
   planUpdateSchema,
+  tareaOperativaSchema,
   tareaSchema,
 } from "@/modules/recuperacion/schemas/plan-schema";
 import * as service from "@/modules/recuperacion/services/plan-service";
+import { registrarReporte } from "@/modules/recuperacion/services/reporte-induccion-service";
+import { reporteInduccionSchema } from "@/modules/recuperacion/schemas/reporte-induccion-schema";
 import type { ActionResult } from "@/types";
 
 function str(fd: FormData, k: string): string {
@@ -43,24 +44,9 @@ function readTarea(fd: FormData) {
   });
 }
 
-export async function crearPlanAction(_p: ActionResult | undefined, fd: FormData): Promise<ActionResult> {
-  const parsed = crearPlanSchema.safeParse({ diagnosticoId: str(fd, "diagnosticoId") });
-  if (!parsed.success) return { ok: false, error: { code: "VALIDATION", message: "Datos inválidos." } };
-  let id: string;
-  try {
-    const created = await service.crearPlan(parsed.data);
-    id = created.id;
-  } catch (e) {
-    return failFromError(e);
-  }
-  revalidatePath(`/diagnosticos/${parsed.data.diagnosticoId}`);
-  redirect(`/recuperacion/${id}`);
-}
-
 export async function actualizarPlanAction(_p: ActionResult | undefined, fd: FormData): Promise<ActionResult> {
   const id = str(fd, "id");
   const parsed = planUpdateSchema.safeParse({
-    responsableUserId: optStr(fd, "responsableUserId"),
     objetivo: optStr(fd, "objetivo"),
     fechaObjetivo: optStr(fd, "fechaObjetivo"),
     observaciones: optStr(fd, "observaciones"),
@@ -72,6 +58,28 @@ export async function actualizarPlanAction(_p: ActionResult | undefined, fd: For
     return failFromError(e);
   }
   return okPlan(id);
+}
+
+export async function registrarReporteAction(_p: ActionResult | undefined, fd: FormData): Promise<ActionResult> {
+  const planId = str(fd, "planId");
+  const parsed = reporteInduccionSchema.safeParse({
+    planInduccionId: str(fd, "planInduccionId"),
+    registroHelpdesk: optStr(fd, "registroHelpdesk"),
+    capturaUrl: optStr(fd, "capturaUrl"),
+    grabacionUrl: optStr(fd, "grabacionUrl"),
+    acuerdosCierre: optStr(fd, "acuerdosCierre"),
+    proximaAccion: str(fd, "proximaAccion"),
+    proximaFecha: str(fd, "proximaFecha"),
+    observaciones: optStr(fd, "observaciones"),
+    cerrar: fd.get("cerrar") === "on" || fd.get("cerrar") === "true",
+  });
+  if (!parsed.success) return invalid(parsed.error.issues);
+  try {
+    await registrarReporte(parsed.data);
+  } catch (e) {
+    return failFromError(e);
+  }
+  return okPlan(planId);
 }
 
 export async function cambiarEstadoAction(_p: ActionResult | undefined, fd: FormData): Promise<ActionResult> {
@@ -126,6 +134,25 @@ export async function actualizarTareaAction(_p: ActionResult | undefined, fd: Fo
   if (!parsed.success) return invalid(parsed.error.issues);
   try {
     await service.actualizarTarea(str(fd, "tareaId"), parsed.data);
+  } catch (e) {
+    return failFromError(e);
+  }
+  return okPlan(planId);
+}
+
+export async function actualizarTareaOperativaAction(_p: ActionResult | undefined, fd: FormData): Promise<ActionResult> {
+  const planId = str(fd, "planId");
+  const parsed = tareaOperativaSchema.safeParse({
+    estadoTareaId: optStr(fd, "estadoTareaId"),
+    responsableUserId: optStr(fd, "responsableUserId"),
+    acuerdos: optStr(fd, "acuerdos"),
+    proximaAccion: optStr(fd, "proximaAccion"),
+    proximaFecha: optStr(fd, "proximaFecha"),
+    observaciones: optStr(fd, "observaciones"),
+  });
+  if (!parsed.success) return invalid(parsed.error.issues);
+  try {
+    await service.actualizarTareaOperativa(str(fd, "tareaId"), parsed.data);
   } catch (e) {
     return failFromError(e);
   }
