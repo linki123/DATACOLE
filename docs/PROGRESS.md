@@ -4,9 +4,9 @@
 
 ## Estado general
 
-- **Estado**: **Bloque 4-5 completado** (Fase 4 y Fase 5 terminadas y validadas).
+- **Estado**: **Bloque 8-9 completado** (Fase 8 y Fase 9 terminadas y validadas).
 - **Fase actual**: ninguna en curso.
-- **Próxima fase**: Fase 6 (fuera de alcance del bloque actual; no iniciada).
+- **Próxima fase**: Fase 10 (reportes PDF/Excel, despliegue) — no iniciada, fuera de alcance.
 - **Fecha**: 2026-06-21.
 
 ## Documentos revisados
@@ -660,6 +660,254 @@ rate limiting (obligatoria antes de producción).
 
 ---
 
+## Fase 6 — Resultado (contactos, reuniones y acuerdos)
+
+### Migración aditiva propia `20260621160000_contactos_reuniones_acuerdos` (dev + test)
+- `TipoContacto`, `ModalidadReunion` (catálogos config); `Contacto` (**único principal activo por
+  colegio** vía índice parcial), `Reunion` (+ enum `EstadoReunion`), `ReunionUsuario`/`ReunionContacto`
+  (participantes con **FK reales** y unicidad por par), `Acuerdo` (+ enum `EstadoAcuerdo`).
+- **Relaciones a `User` con nombres** y `onDelete: SetNull` para responsables (Reunion/Acuerdo) y
+  `Restrict` para participantes (ReunionUsuario). Migración separada de la Fase 7 (no agrupada).
+
+### Reglas y validaciones
+- Contacto: correo/teléfono opcionales y validados solo si vienen; **un solo principal activo**
+  (conflicto mapeado a mensaje; reasignar = desmarcar primero, sin auto-unset → conflicto determinista
+  bajo concurrencia). Aislamiento del asesor en servicio.
+- Reunión: `asunto` y `modalidad` obligatorios; ubicación/enlace exigidos si la modalidad lo requiere;
+  fechas en UTC (UI en zona local); `PROGRAMADA → REALIZADA | CANCELADA` (REALIZADA exige resultado,
+  vía actualización condicional); no editable fuera de PROGRAMADA. Participantes (usuarios/contactos)
+  con FK, sin duplicados, validando usuario activo y contacto del mismo colegio.
+- Acuerdo: el **colegio se deriva de la reunión** (coincidencia garantizada); máquina
+  `PENDIENTE → EN_PROGRESO → CUMPLIDO | CANCELADO`; `requiereTicket` se persiste (la generación
+  atómica del ticket se incorpora en la Fase 7).
+
+### Módulos / arquitectura
+- `src/modules/{contactos,reuniones,acuerdos}/*` (repos/schemas/services/actions) con núcleos
+  `*Core(client, …)` testeables + wrappers públicos con `requirePermission` + aislamiento.
+- `configuracion`: catálogos CRM (`crm-config-*`) — tipos de contacto y modalidades. Helper compartido
+  `src/modules/colegios/access.ts` (aislamiento por colegio).
+
+### Permisos y roles (matriz de `PROJECT_REQUIREMENTS.md`)
+- Nuevos: `contactos.{ver,gestionar}`, `reuniones.{ver,gestionar}`, `acuerdos.{ver,gestionar}`.
+- **COMERCIAL** (global, sin tickets): contactos/reuniones/acuerdos ver+gestionar. **ASESOR** (solo
+  colegios asignados): `contactos.ver`, reuniones/acuerdos ver+gestionar. Super admins ALL.
+
+### Catálogos sembrados (idempotente, no destructivo)
+- Solo **modalidades** (definidas en requisitos: WhatsApp, Llamada, Correo, Videollamada, Presencial;
+  las dos últimas requieren ubicación/enlace). **Tipos de contacto NO se siembran** (no enumerados;
+  se crean en Configuración) — sin datos ficticios.
+
+### UI
+- Ficha 360° del colegio: secciones **Contactos** (CRUD inline) y **Reuniones** (lista + alta).
+- `/reuniones/[id]`: edición (mientras PROGRAMADA), realizar/cancelar, participantes (usuarios y
+  contactos) y **acuerdos** (CRUD + transiciones). `/configuracion/crm` (tipos + modalidades).
+
+### Pruebas (`crm.integration.test.ts`)
+- Principal único + **conflicto concurrente** (1 ok/1 rechazado); aislamiento del asesor;
+  modalidad que exige ubicación; realizar con resultado y bloqueo de edición posterior; participantes
+  (integridad, duplicado, usuario inactivo, contacto de otro colegio); acuerdo hereda el colegio +
+  máquina de estados.
+- **Validaciones Fase 6**: `lint` 0 · `typecheck` ok · `test` **90** · `test:integration` **27** ·
+  `build` ok (nuevas rutas `/reuniones/[id]`, `/configuracion/crm`).
+
+---
+
+## Fase 7 — Resultado (tickets y SLA)
+
+### Migración aditiva propia `20260621180000_tickets_sla` (dev + test)
+- `CategoriaTicket`, `Prioridad`, `SlaPolicy` (catálogos); `Ticket` (enum `EstadoTicket`,
+  fechas, `fechaLimite`/`fechaLimitePrimeraRespuesta` persistidas, `slaSnapshot` JSON inmutable);
+  `TicketEvento` (enum `TipoEventoTicket`, append-only, con `autorNombre` snapshot); `TicketAdjunto`
+  (archivo o URL). `ALTER Acuerdo ADD prioridadId` (aditivo). FK a `User` nombradas (`onDelete SetNull`).
+- **Único parcial** `Ticket_acuerdo_unico` ON (`acuerdoId`) WHERE `deletedAt IS NULL` → un ticket
+  no eliminado por acuerdo.
+
+### SLA (puro, on-read) — `src/modules/tickets/sla.ts`
+- `calcularObjetivoSla` → `EN_PLAZO | PROXIMO_A_VENCER | VENCIDO | CUMPLIDO | INCUMPLIDO | NO_APLICA`
+  (cancelado/objetivo nulo → NO_APLICA, nunca "cumplido" falso). Dos objetivos **independientes**:
+  primera respuesta y resolución; `general` = peor de los aplicables. El estado SLA **no se persiste**.
+- **Resolución determinista de política** (`resolverPolitica`): exacta (cat+prio) → solo prioridad →
+  solo categoría → general; ambigüedad detectada. La config **rechaza** dos políticas activas con la
+  misma aplicabilidad. `proximoAVencerHoras` validado (≥0 y menor que los objetivos).
+- Snapshot inmutable: política, objetivos, prioridad/categoría (códigos) y fecha base.
+
+### Ticket — máquina de estados + concurrencia
+- `ABIERTO → ASIGNADO → EN_PROGRESO → RESUELTO → CERRADO`; `CANCELADO` desde abiertos;
+  `RESUELTO → EN_PROGRESO` (reapertura explícita y auditada). Terminales: CERRADO/CANCELADO.
+- Transiciones por **actualización condicional** (`updateMany WHERE estado=esperado`) → conflicto
+  mapeado a mensaje. Asignar desde ABIERTO fija responsable+fecha; EN_PROGRESO exige responsable
+  activo; **primera respuesta** se fija una sola vez (escritura condicional `WHERE
+  fechaPrimeraRespuesta IS NULL`). Resolver exige **nota** (evidencia archivo/URL **opcional**).
+- **Historial operativo** `TicketEvento` (COMENTARIO, CAMBIO_ESTADO, ASIGNACION, CAMBIO_PRIORIDAD,
+  CAMBIO_CATEGORIA, PRIMERA_RESPUESTA, RESOLUCION, CIERRE, REAPERTURA, CANCELACION), append-only.
+
+### Acuerdo → ticket (atómico)
+- `requiereTicket=true` al crear, o el cambio `false→true` (con **bloqueo FOR UPDATE** del acuerdo),
+  crea el ticket en la **misma transacción**; idempotente; unicidad por índice parcial; si falla la
+  creación del ticket, **rollback** del acuerdo. Sin eventos asíncronos. Categoría `ACUERDO` +
+  prioridad del acuerdo (o `MEDIA`).
+
+### Adjuntos
+- Ruta dedicada `POST /api/tickets/evidencias` + `GET /api/tickets/evidencias/[id]` reutilizando
+  `StorageProvider` + `upload-core` (validación + **compensación** de la Fase 5). Sin duplicar
+  almacenamiento; metadatos en `TicketAdjunto`; descarga protegida.
+
+### Seguridad / filtros
+- Aislamiento del asesor en servicios y rutas (solo colegios asignados). Lista de tickets con
+  filtros (estado, prioridad, categoría, colegio, **SLA**), paginación y orden **en PostgreSQL**;
+  el filtro SLA usa fechas persistidas (la insignia exacta se calcula al leer).
+
+### Permisos / catálogos (seed idempotente)
+- `tickets.{ver,crear,gestionar,cerrar}`. **ASESOR** (colegios asignados): ver/crear/gestionar/cerrar.
+  COMERCIAL **sin** tickets (matriz). Super admins ALL (incluye cierre forzado).
+- Sembrados: prioridades ALTA/MEDIA/BAJA, categorías ACUERDO/SOPORTE, política `DEFAULT_24H`
+  (24h, "por vencer" 4h). Acuerdo→ticket usa categoría ACUERDO.
+
+### UI
+- `/tickets` (DataTable + filtros server-side + paginación), `/tickets/nuevo`, `/tickets/[id]`
+  (acciones, transiciones, comentarios, adjuntos, historial, **insignias SLA**), sección Tickets en la
+  Ficha 360°, y `/configuracion/tickets` (categorías/prioridades/SLA). Nav y tarjeta del panel.
+
+### Pruebas
+- Unitarias: `sla.test.ts` (5 estados SLA + resolución de política exacta/parcial/general/ambigua/
+  ninguna), `estados.test.ts` (transiciones).
+- Integración `ticket.integration.test.ts`: creación con snapshot, sin política → rechazo, máquina de
+  estados + saltos inválidos + doble resolución, resolver sin nota, **acuerdo→ticket atómico**,
+  **rollback** si falla, **concurrencia (1 ticket por acuerdo)**, **snapshot inmutable**, filtro SLA
+  VENCIDO en servidor, aislamiento.
+- **Validaciones Fase 7**: `lint` 0 · `typecheck` ok · `test` **106** · `test:integration` **37** ·
+  `build` ok (rutas `/tickets`, `/tickets/[id]`, `/tickets/nuevo`, `/configuracion/tickets`,
+  `/api/tickets/evidencias[/id]`).
+
+### Decisiones (Fase 7)
+- `RESUELTO` detiene el SLA y exige nota (evidencia opcional); `CERRADO` = cierre administrativo.
+- Filtro SLA en servidor para EN_PLAZO/PROXIMO/VENCIDO (fechas vs. ahora); CUMPLIDO/INCUMPLIDO se
+  muestran por ticket (filtro persistido quedaría como mejora futura).
+- Prioridad del acuerdo no editable en la UI por ahora → el ticket usa `MEDIA` por defecto.
+- Tiempo corrido (sin calendario laboral): **pendiente** configurar horarios/feriados.
+
+---
+
+## Fase 8 — Resultado (alertas, notificaciones internas y procesos programados)
+
+### Migración aditiva propia `20260621200000_alertas_jobs` (dev + test)
+- `ReglaAlerta` (config por `TipoAlerta`: activa, anticipacionHoras, severidad, orden); `Alerta`
+  (`dedupeKey @unique`, entidad, colegio, severidad, `estado` ACTIVA/RESUELTA, `resolvedAt`,
+  metadata, soft delete); `AlertaDestinatario` (estado personal NO_LEIDA/LEIDA/DESCARTADA **+ vigencia
+  `activo`/`retiradoEn`**, `@@unique(alertaId,userId)`); `JobExecution` (historial append-only);
+  `JobLock` (lease recuperable). FK a `User`/`Colegio` con `onDelete` adecuado.
+
+### Generación de alertas (idempotente + concurrente-segura)
+- Tipos (códigos estables): ticket 1.ª respuesta/resolución (próxima/vencida), ticket sin
+  responsable, reunión próxima, seguimiento vencido, acuerdo próximo/vencido, tarea próxima/vencida,
+  plan atrasado (= `fechaObjetivo` pasada; **no** "sin avance", al no haber modelo fiable).
+- **dedupeKey** = `tipo:entidadId:fechaRelevante` → si cambia la fecha límite, la condición anterior
+  se **resuelve** y nace una nueva. **Upsert seguro** por dedupeKey (create fuera de transacción;
+  P2002 → re-consulta) — no aborta transacciones. Reconciliación de destinatarios con `createMany
+  skipDuplicates` (tolera carreras). Resolución de obsoletas por ausencia; **reactivación** explícita
+  (limpia `resolvedAt`, re-sincroniza destinatarios) con auditoría. Reglas desactivadas no generan.
+- **Destinatarios** en servidor: super-admins (permiso `configuracion.gestionar`) ∪ asesor asignado
+  activo ∪ responsable; solo activos/no eliminados. Retirar un destinatario conserva su historial de
+  lectura (`activo=false`). El enlace se deriva de un **mapa cerrado** por `entidadTipo` (sin URLs del
+  generador); la página destino revalida permisos.
+
+### Jobs / endpoint
+- `POST /api/jobs/alertas`: `JOBS_SECRET` **solo por encabezado** `x-jobs-secret`, comparación en
+  tiempo constante (`compararSecreto`: longitud + `timingSafeEqual`, sin registrar el valor; 401
+  genérico). Ejecuta únicamente el job de alertas (sin nombre arbitrario del cliente); respuesta solo
+  con contadores. **`JobLock`** (lease recuperable, duración `JOBS_LOCK_SECONDS`): adquisición
+  atómica (update de lock expirado serializado por bloqueo de fila, o create; P2002 → 409); liberación
+  por `lockToken` en `finally`; un fallo marca `JobExecution=ERROR` con mensaje seguro.
+
+### Permisos (matriz; seed idempotente)
+- `notificaciones.ver` (todos los roles; acciones solo sobre el propio `AlertaDestinatario`),
+  `notificaciones.gestionar` (super admins), `dashboard.ver` (ASESOR/COMERCIAL/super),
+  `dashboard.global` (COMERCIAL + super; el ASESOR queda restringido a sus colegios).
+  **`jobs.ejecutar` NO se siembra** (no hay acción manual; el cron usa `JOBS_SECRET`).
+- `ReglaAlerta` sembrada (una por tipo) con `update:{}` para no pisar ajustes de la UI.
+
+### UI
+- Centro `/alertas` (listado paginado, filtros estado/tipo/severidad, marcar leída, descartar, marcar
+  todas, enlace a la entidad, estados vacío/carga), **contador de no leídas** en la navegación
+  (dinámico), y `/configuracion/alertas` (parámetros por tipo). Acciones personales con
+  actualizaciones condicionales por `userId`.
+
+### Caché / temporales
+- Métricas dependientes de `now()` (contador no leídas, alertas activas) se renderizan de forma
+  **dinámica**; tras marcar/descartar/generar se hace `revalidatePath` (incluido el layout para el
+  contador). No se cachean indefinidamente.
+
+### Pruebas
+- Unitarias: `tipos.test.ts` (dedupe determinista + cambio de fecha; mapa de enlaces), `secret.test.ts`.
+- Integración `alertas.integration.test.ts`: generación, **idempotencia**, **dos ejecuciones
+  concurrentes**, destinatarios (admin+asesor+responsable) y exclusión de inactivos, **cambio de fecha
+  límite** (resuelve + crea), **resolución + reactivación** por misma clave, **retiro de destinatario
+  conservando historial**, acciones personales condicionales por usuario, **JobLock** (lease exclusivo,
+  recuperación por expiración, liberación por token).
+- **Validaciones Fase 8**: `lint` 0 · `typecheck` ok · `test` **116** · `test:integration` **45** ·
+  `build` ok (rutas `/alertas`, `/api/jobs/alertas`, `/configuracion/alertas`).
+
+### Decisiones (Fase 8)
+- Gráficos: paquete instalado **`recharts` ^3.8.1** → se usará Recharts (sin dependencia nueva).
+- `dashboard.global` para COMERCIAL se justifica en la matriz (ve el listado global de colegios y
+  reportes comerciales); el ASESOR nunca lo recibe.
+
+---
+
+## Fase 9 — Resultado (Dashboard BI, indicadores y perfil 360)
+
+### Módulo de lectura `src/modules/dashboard/{repositories,services,types}`
+- Repositorio BI con **agregaciones Prisma** (`groupBy`/`count`/`aggregate`) y **SQL parametrizado**
+  (`Prisma.sql` + `Prisma.join`, sin concatenar) para "último diagnóstico finalizado por colegio"
+  (`DISTINCT ON (colegioId) ORDER BY finalizadoAt DESC, id DESC`) y para las **métricas SLA**
+  (cumplimiento y promedios comparando fechas persistidas, **excluye cancelados**). Resultados vacíos
+  → ceros/colecciones vacías (nunca errores).
+- **Aislamiento/alcance** resuelto en servidor: `dashboard.global` → global; sin él, el alcance se
+  limita a los colegios asignados del asesor. `resolverColegioIds` combina alcance base y filtros con
+  **AND** → un filtro **nunca amplía** el alcance (corrección de seguridad incluida + test).
+- **Temporalidad**: indicadores de **estado actual** (último diagnóstico, conteos vigentes) vs
+  **periodo** (finalizados/realizados/SLA entre `desde`/`hasta`), etiquetados en la UI. Fechas en UTC.
+
+### Perfil 360 (servicio agregador)
+- `getResumen360`: **una** comprobación central de acceso (con aislamiento) y luego resúmenes
+  **acotados** por sección (último diagnóstico, plan activo + avance, próximas tareas, tickets
+  abiertos/vencidos, alertas activas, actividad reciente limitada) — sin N+1; reutiliza repositorios.
+
+### UI
+- `/dashboard` ampliado: KPIs (etiquetados **actual**/**periodo**) + filtros sincronizados con la URL
+  (fechas siempre; asesor/ciudad/estado solo para alcance global) + gráficos **Recharts** (torta de
+  salud actual, barras de tickets y de colegios por estado) con **alternativas accesibles** (título,
+  `role=img` + `aria-label`, resumen textual de valores; no depende solo del color).
+- Sección **Resumen 360°** en la Ficha del colegio (cabecera consolidada). Los detalles completos
+  siguen en sus secciones (diagnósticos, recuperación, contactos, reuniones, tickets).
+
+### Caché / temporales
+- Métricas dependientes de `now()` (SLA, vencidos, alertas activas, contador de no leídas) se
+  **calculan dinámicamente** por request; no se cachean. Las acciones revalidan las rutas afectadas.
+
+### Índices (M9 `20260621210000_dashboard_indices`)
+- Único índice justificado por consulta real: `Diagnostico(colegioId, estado, finalizadoAt)` para el
+  "último por colegio". Las demás consultas reutilizan índices existentes (sin redundancias).
+
+### Permisos
+- `dashboard.ver` (ASESOR alcance propio; COMERCIAL y super admins), `dashboard.global` (COMERCIAL +
+  super admins). El ASESOR nunca recibe alcance global.
+
+### Pruebas (`dashboard.integration.test.ts`, repositorio sobre `sistema_colegios_test`)
+- Último diagnóstico por colegio + aislamiento de alcance; SLA agregado (cumplimiento + exclusión de
+  cancelados + promedio); **`resolverColegioIds` no amplía el alcance** (filtro fuera de base → vacío);
+  colegios sin diagnóstico; **alcance vacío → ceros**; perfil 360 (último/plan/tickets/alertas).
+- **Validaciones Fase 9**: `lint` 0 · `typecheck` ok · `test` **116** · `test:integration` **50** ·
+  `build` ok (dashboard BI + 360; sin rutas nuevas — `/dashboard` ampliado).
+
+### Decisiones (Fase 9)
+- Gráficos con **Recharts ^3.8.1** (instalado; stack obligatorio) — sin dependencia nueva.
+- Las métricas BI se computan en PostgreSQL/servidor (sin vistas materializadas ni almacén externo).
+- Filtros de dimensión soportados como **narrowing de colegios** (colegio/ciudad/estado/asesor) +
+  periodo; nivel/estado-ticket como filtro de tablero quedan como refinamiento futuro.
+
+---
+
 ## Decisiones técnicas
 
 ### Aprobadas (Fase 1)
@@ -810,38 +1058,41 @@ rate limiting (obligatoria antes de producción).
 - Aislamiento por asesor (IDOR), límite 50 y asignación duplicada — **resueltos en Fase 3C**
   (aislamiento en servidor, bloqueo de fila `FOR UPDATE`, índice único parcial; probados en
   integración con concurrencia real).
-- Zonas horarias en el cálculo del SLA de 24h — Fase 7.
-- Consultas costosas / N+1 en el Dashboard BI — Fase 9.
+- Zonas horarias / calendario laboral en el SLA — **pendiente** (hoy tiempo corrido; documentado).
+- Generación de alertas vía **cron externo** invocando `POST /api/jobs/alertas` con `JOBS_SECRET`
+  (lease recuperable `JobLock`); cálculo SLA on-read. Configurar el cron en el despliegue.
 
 ## Bloqueos
 
-- Ninguno para el bloque 4-5 (completado).
+- Ninguno para el bloque 8-9 (completado).
 - **Higiene de credencial**: ya **no** se necesita `PGPASSWORD`. Conviene eliminarla:
   `setx PGPASSWORD ""` y/o `[Environment]::SetEnvironmentVariable('PGPASSWORD',$null,'User')`.
 - Para correr la integración en una máquina nueva: provisionar `sistema_colegios_test` (requiere
   superusuario una vez) y `migrate deploy` antes de `npm run test:integration`.
 
-## Pendientes (posteriores al bloque 4-5)
+## Pendientes (posteriores al bloque 8-9)
 
-- **Fase 6 y siguientes** (fuera de alcance ahora): contactos, reuniones, acuerdos, tickets, SLA,
-  alertas, dashboard BI, reportes PDF/Excel, despliegue.
+- **Fase 10** (fuera de alcance ahora): reportes PDF/Excel (XLSX), despliegue final; notificaciones
+  externas (correo/SMS/WhatsApp/push) e integración de calendario; S3 real; rate limiting final;
+  calendario laboral SLA; almacén de datos externo.
 - **Regla de Oro pendiente**: CRUD de `EstadoColegio` y **umbrales del semáforo** configurables
-  desde la UI (la configuración de diagnóstico y de recuperación ya es administrable por interfaz).
-- **Evidencias en producción**: implementar `StorageProvider` S3-compatible (instalar SDK) y la
-  depuración física controlada de binarios soft-deleted; aviso no fatal de Turbopack en `storage.ts`.
-- **Pre-producción**: **rate limiting** de login (obligatorio); revisar `npm audit` transitivo;
-  resolver el aviso de múltiples lockfiles si procede.
+  desde la UI (diagnóstico, recuperación, CRM, tickets/SLA y alertas ya son administrables por UI).
+- **Dashboard**: filtros por nivel/estado-ticket a nivel de tablero (hoy: colegio/ciudad/estado/asesor
+  + periodo); filtro persistido de CUMPLIDO/INCUMPLIDO; prioridad de acuerdo editable.
+- **Pre-producción**: **rate limiting** de login (obligatorio); programar el cron de alertas; revisar
+  `npm audit` transitivo; resolver el aviso de múltiples lockfiles; S3 para evidencias/adjuntos.
 
 ## Siguiente acción recomendada
 
-Bloque 4-5 completo y validado (lint/typecheck/test **90** + test:integration **21**/build en verde).
+Bloque 8-9 completo y validado (lint/typecheck/test **116** + test:integration **50**/build en verde).
 Pasos sugeridos:
 
-1. Verificación manual: configurar criterios en `/configuracion/diagnostico`, ejecutar y finalizar un
-   diagnóstico, generar un plan desde un resultado REGULAR/CRITICO, agregar inducciones/tareas, mover
-   el avance y progreso, subir/descargar/eliminar evidencias y comprobar el aislamiento del asesor.
-2. Planificar la **Fase 6** (fuera de alcance del bloque actual).
-3. Atender los pendientes de Regla de Oro y de pre-producción listados arriba.
+1. Verificación manual: invocar `POST /api/jobs/alertas` con el encabezado `x-jobs-secret` (secreto
+   correcto → 200 con contadores; incorrecto → 401; segunda llamada simultánea → 409), revisar el
+   centro `/alertas` (contador, marcar/descartar), `/configuracion/alertas`, y el dashboard `/dashboard`
+   (KPIs actual vs periodo, filtros, gráficos) con un asesor (alcance propio) y un admin (global).
+2. Planificar la **Fase 10** (reportes PDF/Excel + despliegue) — fuera de alcance del bloque actual.
+3. Atender los pendientes de Regla de Oro, SLA y pre-producción listados arriba.
 
-> **Detener aquí.** Bloque 4-5 terminado; no se inician las fases 6-10 (contactos, reuniones,
-> acuerdos, tickets, SLA, alertas, dashboard BI, reportes, despliegue).
+> **Detener aquí.** Bloque 8-9 terminado; no se inicia la Fase 10 (reportes PDF/Excel, despliegue,
+> notificaciones externas, integraciones de calendario).

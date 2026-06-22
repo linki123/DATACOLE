@@ -2,6 +2,7 @@ import { MainNav, type NavItem } from "@/components/layout/MainNav";
 import { logoutAction } from "@/modules/usuarios/actions/logout-action";
 import { hasPermission, type CurrentUser } from "@/lib/rbac";
 import { cn } from "@/lib/utils";
+import { contarNoLeidas } from "@/modules/alertas/services/alerta-service";
 
 type AppHeaderProps = {
   className?: string;
@@ -9,11 +10,15 @@ type AppHeaderProps = {
 };
 
 /** Cabecera del área interna: navegación responsive según permisos + sesión. */
-export function AppHeader({ className, user }: AppHeaderProps) {
+export async function AppHeader({ className, user }: AppHeaderProps) {
+  // Contador de no leídas (dinámico, dependiente de `now()`; no se cachea).
+  const noLeidas = hasPermission(user, "notificaciones.ver") ? await contarNoLeidas() : 0;
   const items: NavItem[] = [
     { href: "/dashboard", label: "Panel" },
     ...(hasPermission(user, "colegios.ver") ? [{ href: "/colegios", label: "Colegios" }] : []),
     ...(hasPermission(user, "asesores.ver") ? [{ href: "/asesores", label: "Asesores" }] : []),
+    ...(hasPermission(user, "tickets.ver") ? [{ href: "/tickets", label: "Tickets" }] : []),
+    ...(hasPermission(user, "notificaciones.ver") ? [{ href: "/alertas", label: noLeidas > 0 ? `Alertas (${noLeidas})` : "Alertas" }] : []),
     ...(hasPermission(user, "usuarios.ver") ? [{ href: "/usuarios", label: "Usuarios" }] : []),
     ...(hasPermission(user, "configuracion.gestionar") ? [{ href: "/configuracion/diagnostico", label: "Configuración" }] : []),
     { href: "/perfil/seguridad", label: "Mi seguridad" },

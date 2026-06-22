@@ -43,6 +43,9 @@ export async function truncateAll(): Promise<void> {
   const db = getTestPrisma();
   await db.$executeRawUnsafe(
     'TRUNCATE TABLE ' +
+      '"AlertaDestinatario","Alerta","ReglaAlerta","JobExecution","JobLock",' +
+      '"TicketAdjunto","TicketEvento","Ticket","SlaPolicy","Prioridad","CategoriaTicket",' +
+      '"Acuerdo","ReunionContacto","ReunionUsuario","Reunion","Contacto","TipoContacto","ModalidadReunion",' +
       '"EvidenciaPlan","TareaPlan","PlanInduccion","PlanRecuperacion",' +
       '"DiagnosticoDetalle","Diagnostico",' +
       '"TareaInduccion","Induccion","EstadoTarea",' +

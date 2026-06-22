@@ -80,6 +80,20 @@ model User {
   asesorProfile AsesorProfile?
   auditLogs     AuditLog[]
 
+  // Fase 6
+  reunionesResponsable Reunion[]            @relation("ReunionResponsable")
+  reunionesParticipa   ReunionUsuario[]     @relation("ReunionParticipante")
+  acuerdosResponsable  Acuerdo[]            @relation("AcuerdoResponsable")
+  // Fase 7
+  ticketsCreados       Ticket[]             @relation("TicketCreador")
+  ticketsAsignados     Ticket[]             @relation("TicketAsignado")
+  ticketsResueltos     Ticket[]             @relation("TicketResuelto")
+  ticketsCerrados      Ticket[]             @relation("TicketCerrado")
+  ticketEventos        TicketEvento[]       @relation("TicketEventoAutor")
+  ticketAdjuntos       TicketAdjunto[]      @relation("TicketAdjuntoAutor")
+  // Fase 8
+  alertasRecibidas     AlertaDestinatario[] @relation("AlertaDestinatarioUser")
+
   @@index([roleId])
   @@index([deletedAt])
 }
@@ -140,6 +154,11 @@ model Colegio {
   asignaciones AsignacionColegio[]
   diagnosticos Diagnostico[]
   planes       PlanRecuperacion[]
+  contactos    Contacto[]
+  reuniones    Reunion[]
+  acuerdos     Acuerdo[]
+  tickets      Ticket[]
+  alertas      Alerta[]
 
   @@index([activo])
   @@index([estadoId])
@@ -295,6 +314,8 @@ model Diagnostico {
   @@index([estado])
   @@index([deletedAt])
   @@index([createdAt])
+  // BI (Fase 9): "último diagnóstico finalizado por colegio" (DISTINCT ON colegioId, finalizadoAt DESC).
+  @@index([colegioId, estado, finalizadoAt])
 }
 
 model DiagnosticoDetalle {
@@ -481,4 +502,470 @@ model EvidenciaPlan {
   @@index([planId])
   @@index([tareaId])
   @@index([deletedAt])
+}
+
+// =====================================================================
+// Fase 6 — Contactos, reuniones y acuerdos
+// =====================================================================
+
+enum EstadoReunion {
+  PROGRAMADA
+  REALIZADA
+  CANCELADA
+}
+
+enum EstadoAcuerdo {
+  PENDIENTE
+  EN_PROGRESO
+  CUMPLIDO
+  CANCELADO
+}
+
+model TipoContacto {
+  id        String    @id @default(cuid())
+  code      String    @unique
+  nombre    String
+  orden     Int       @default(0)
+  activo    Boolean   @default(true)
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  contactos Contacto[]
+
+  @@index([activo])
+  @@index([deletedAt])
+}
+
+model ModalidadReunion {
+  id                String    @id @default(cuid())
+  code              String    @unique
+  nombre            String
+  // Si exige ubicación/enlace (p. ej. presencial / videollamada), se valida en servicio.
+  requiereUbicacion Boolean   @default(false)
+  orden             Int       @default(0)
+  activo            Boolean   @default(true)
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+  deletedAt         DateTime?
+
+  reuniones Reunion[]
+
+  @@index([activo])
+  @@index([deletedAt])
+}
+
+model Contacto {
+  id             String    @id @default(cuid())
+  colegioId      String
+  tipoContactoId String?
+  nombres        String
+  apellidos      String
+  cargo          String?
+  telefono       String?
+  email          String?
+  esPrincipal    Boolean   @default(false)
+  observaciones  String?
+  activo         Boolean   @default(true)
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+  deletedAt      DateTime?
+
+  colegio      Colegio           @relation(fields: [colegioId], references: [id], onDelete: Restrict)
+  tipoContacto TipoContacto?     @relation(fields: [tipoContactoId], references: [id], onDelete: SetNull)
+  reuniones    ReunionContacto[]
+
+  // Un solo contacto principal ACTIVO por colegio (índice único parcial).
+  @@unique([colegioId], map: "Contacto_principal_unico", where: { esPrincipal: true, activo: true, deletedAt: null })
+  @@index([colegioId])
+  @@index([activo])
+  @@index([deletedAt])
+}
+
+model Reunion {
+  id                String        @id @default(cuid())
+  colegioId         String
+  responsableUserId String?
+  modalidadId       String?
+  fecha             DateTime
+  asunto            String
+  descripcion       String?
+  estado            EstadoReunion @default(PROGRAMADA)
+  resultado         String?
+  ubicacionEnlace   String?
+  proximaFecha      DateTime?
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+  deletedAt         DateTime?
+
+  colegio                Colegio           @relation(fields: [colegioId], references: [id], onDelete: Restrict)
+  responsable            User?             @relation("ReunionResponsable", fields: [responsableUserId], references: [id], onDelete: SetNull)
+  modalidad              ModalidadReunion? @relation(fields: [modalidadId], references: [id], onDelete: SetNull)
+  participantesUsuarios  ReunionUsuario[]
+  participantesContactos ReunionContacto[]
+  acuerdos               Acuerdo[]
+
+  @@index([colegioId])
+  @@index([estado])
+  @@index([fecha])
+  @@index([proximaFecha])
+  @@index([deletedAt])
+}
+
+model ReunionUsuario {
+  id        String   @id @default(cuid())
+  reunionId String
+  userId    String
+  createdAt DateTime @default(now())
+
+  reunion Reunion @relation(fields: [reunionId], references: [id], onDelete: Cascade)
+  user    User    @relation("ReunionParticipante", fields: [userId], references: [id], onDelete: Restrict)
+
+  @@unique([reunionId, userId])
+  @@index([userId])
+}
+
+model ReunionContacto {
+  id         String   @id @default(cuid())
+  reunionId  String
+  contactoId String
+  createdAt  DateTime @default(now())
+
+  reunion  Reunion  @relation(fields: [reunionId], references: [id], onDelete: Cascade)
+  contacto Contacto @relation(fields: [contactoId], references: [id], onDelete: Restrict)
+
+  @@unique([reunionId, contactoId])
+  @@index([contactoId])
+}
+
+model Acuerdo {
+  id                String        @id @default(cuid())
+  reunionId         String
+  colegioId         String
+  descripcion       String
+  responsableUserId String?
+  prioridadId       String?
+  fechaLimite       DateTime?
+  estado            EstadoAcuerdo @default(PENDIENTE)
+  requiereTicket    Boolean       @default(false)
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+  deletedAt         DateTime?
+
+  reunion     Reunion    @relation(fields: [reunionId], references: [id], onDelete: Restrict)
+  colegio     Colegio    @relation(fields: [colegioId], references: [id], onDelete: Restrict)
+  responsable User?      @relation("AcuerdoResponsable", fields: [responsableUserId], references: [id], onDelete: SetNull)
+  prioridad   Prioridad? @relation(fields: [prioridadId], references: [id], onDelete: SetNull)
+  ticket      Ticket?    @relation("AcuerdoTicket")
+
+  @@index([reunionId])
+  @@index([colegioId])
+  @@index([estado])
+  @@index([deletedAt])
+}
+
+// =====================================================================
+// Fase 7 — Tickets y SLA
+// =====================================================================
+
+enum EstadoTicket {
+  ABIERTO
+  ASIGNADO
+  EN_PROGRESO
+  RESUELTO
+  CERRADO
+  CANCELADO
+}
+
+enum TipoEventoTicket {
+  COMENTARIO
+  CAMBIO_ESTADO
+  ASIGNACION
+  CAMBIO_PRIORIDAD
+  CAMBIO_CATEGORIA
+  PRIMERA_RESPUESTA
+  RESOLUCION
+  CIERRE
+  REAPERTURA
+  CANCELACION
+}
+
+model CategoriaTicket {
+  id        String    @id @default(cuid())
+  code      String    @unique
+  nombre    String
+  orden     Int       @default(0)
+  activo    Boolean   @default(true)
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  tickets     Ticket[]
+  slaPolicies SlaPolicy[]
+
+  @@index([activo])
+  @@index([deletedAt])
+}
+
+model Prioridad {
+  id        String    @id @default(cuid())
+  code      String    @unique
+  nombre    String
+  nivel     Int       @default(0)
+  orden     Int       @default(0)
+  activo    Boolean   @default(true)
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  acuerdos    Acuerdo[]
+  tickets     Ticket[]
+  slaPolicies SlaPolicy[]
+
+  @@index([activo])
+  @@index([deletedAt])
+}
+
+model SlaPolicy {
+  id                    String    @id @default(cuid())
+  code                  String    @unique
+  nombre                String
+  categoriaId           String?
+  prioridadId           String?
+  primeraRespuestaHoras Int?
+  resolucionHoras       Int
+  proximoAVencerHoras   Int       @default(4)
+  orden                 Int       @default(0)
+  activo                Boolean   @default(true)
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+  deletedAt             DateTime?
+
+  categoria CategoriaTicket? @relation(fields: [categoriaId], references: [id], onDelete: SetNull)
+  prioridad Prioridad?       @relation(fields: [prioridadId], references: [id], onDelete: SetNull)
+  tickets   Ticket[]
+
+  @@index([activo])
+  @@index([deletedAt])
+}
+
+model Ticket {
+  id                          String       @id @default(cuid())
+  colegioId                   String
+  acuerdoId                   String?
+  creadoPorUserId             String?
+  asignadoUserId              String?
+  categoriaId                 String?
+  prioridadId                 String?
+  slaPolicyId                 String?
+  asunto                      String
+  descripcion                 String?
+  estado                      EstadoTicket @default(ABIERTO)
+  fechaAsignacion             DateTime?
+  fechaPrimeraRespuesta       DateTime?
+  fechaResolucion             DateTime?
+  fechaCierre                 DateTime?
+  fechaCancelacion            DateTime?
+  // Fechas límite derivadas (persistidas para filtrar en BD).
+  fechaLimite                 DateTime
+  fechaLimitePrimeraRespuesta DateTime?
+  // Snapshot inmutable de la política/objetivos/prioridad/fecha base aplicados.
+  slaSnapshot                 Json
+  resueltoPorUserId           String?
+  cerradoPorUserId            String?
+  createdAt                   DateTime     @default(now())
+  updatedAt                   DateTime     @updatedAt
+  deletedAt                   DateTime?
+
+  colegio     Colegio          @relation(fields: [colegioId], references: [id], onDelete: Restrict)
+  acuerdo     Acuerdo?         @relation("AcuerdoTicket", fields: [acuerdoId], references: [id], onDelete: SetNull)
+  creadoPor   User?            @relation("TicketCreador", fields: [creadoPorUserId], references: [id], onDelete: SetNull)
+  asignado    User?            @relation("TicketAsignado", fields: [asignadoUserId], references: [id], onDelete: SetNull)
+  resueltoPor User?            @relation("TicketResuelto", fields: [resueltoPorUserId], references: [id], onDelete: SetNull)
+  cerradoPor  User?            @relation("TicketCerrado", fields: [cerradoPorUserId], references: [id], onDelete: SetNull)
+  categoria   CategoriaTicket? @relation(fields: [categoriaId], references: [id], onDelete: SetNull)
+  prioridad   Prioridad?       @relation(fields: [prioridadId], references: [id], onDelete: SetNull)
+  slaPolicy   SlaPolicy?       @relation(fields: [slaPolicyId], references: [id], onDelete: SetNull)
+  eventos     TicketEvento[]
+  adjuntos    TicketAdjunto[]
+
+  // Un solo ticket NO eliminado por acuerdo (índice único parcial).
+  @@unique([acuerdoId], map: "Ticket_acuerdo_unico", where: { deletedAt: null })
+  @@index([colegioId])
+  @@index([estado])
+  @@index([asignadoUserId])
+  @@index([prioridadId])
+  @@index([categoriaId])
+  @@index([fechaLimite])
+  @@index([deletedAt])
+}
+
+model TicketEvento {
+  id              String           @id @default(cuid())
+  ticketId        String
+  autorUserId     String?
+  autorNombre     String? // snapshot del nombre visible (historial inmutable)
+  tipo            TipoEventoTicket
+  comentario      String?
+  snapshotAntes   Json?
+  snapshotDespues Json?
+  createdAt       DateTime         @default(now())
+
+  ticket   Ticket          @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  autor    User?           @relation("TicketEventoAutor", fields: [autorUserId], references: [id], onDelete: SetNull)
+  adjuntos TicketAdjunto[]
+
+  @@index([ticketId])
+  @@index([createdAt])
+}
+
+model TicketAdjunto {
+  id              String    @id @default(cuid())
+  ticketId        String
+  eventoId        String?
+  tipo            String // "ARCHIVO" | "URL"
+  nombre          String
+  tipoMime        String?
+  tamanoBytes     Int?
+  storageKey      String?   @unique
+  urlExterna      String?
+  subidoPorUserId String?
+  subidoPorNombre String? // snapshot del nombre visible
+  createdAt       DateTime  @default(now())
+  deletedAt       DateTime?
+
+  ticket Ticket        @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  evento TicketEvento? @relation(fields: [eventoId], references: [id], onDelete: SetNull)
+  autor  User?         @relation("TicketAdjuntoAutor", fields: [subidoPorUserId], references: [id], onDelete: SetNull)
+
+  @@index([ticketId])
+  @@index([deletedAt])
+}
+
+// =====================================================================
+// Fase 8 — Alertas, notificaciones internas y procesos programados
+// =====================================================================
+
+enum TipoAlerta {
+  TICKET_PRIMERA_RESPUESTA_PROXIMA
+  TICKET_PRIMERA_RESPUESTA_VENCIDA
+  TICKET_RESOLUCION_PROXIMA
+  TICKET_RESOLUCION_VENCIDA
+  TICKET_SIN_RESPONSABLE
+  REUNION_PROXIMA
+  SEGUIMIENTO_VENCIDO
+  ACUERDO_PROXIMO
+  ACUERDO_VENCIDO
+  TAREA_PROXIMA
+  TAREA_VENCIDA
+  PLAN_ATRASADO
+}
+
+enum Severidad {
+  INFO
+  ADVERTENCIA
+  CRITICA
+}
+
+enum EstadoAlerta {
+  ACTIVA
+  RESUELTA
+}
+
+enum EstadoPersonalAlerta {
+  NO_LEIDA
+  LEIDA
+  DESCARTADA
+}
+
+enum EstadoJob {
+  EN_CURSO
+  OK
+  ERROR
+}
+
+// Configuración administrable por tipo de alerta (los tipos son códigos estables).
+model ReglaAlerta {
+  id                String     @id @default(cuid())
+  tipo              TipoAlerta @unique
+  activa            Boolean    @default(true)
+  anticipacionHoras Int? // ventana previa para las alertas "próximo a vencer"
+  severidad         Severidad  @default(ADVERTENCIA)
+  orden             Int        @default(0)
+  createdAt         DateTime   @default(now())
+  updatedAt         DateTime   @updatedAt
+}
+
+model Alerta {
+  id             String       @id @default(cuid())
+  tipo           TipoAlerta
+  dedupeKey      String       @unique
+  entidadTipo    String // TICKET | REUNION | ACUERDO | PLAN | TAREA | COLEGIO
+  entidadId      String
+  colegioId      String?
+  severidad      Severidad
+  titulo         String
+  descripcion    String
+  fechaRelevante DateTime?
+  detectadaEn    DateTime     @default(now())
+  estado         EstadoAlerta @default(ACTIVA)
+  resolvedAt     DateTime?
+  metadata       Json?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  deletedAt      DateTime?
+
+  colegio       Colegio?             @relation(fields: [colegioId], references: [id], onDelete: Restrict)
+  destinatarios AlertaDestinatario[]
+
+  @@index([colegioId, estado])
+  @@index([estado, tipo])
+  @@index([entidadTipo, entidadId])
+  @@index([deletedAt])
+}
+
+model AlertaDestinatario {
+  id             String               @id @default(cuid())
+  alertaId       String
+  userId         String
+  estadoPersonal EstadoPersonalAlerta @default(NO_LEIDA)
+  leidaEn        DateTime?
+  // Vigencia independiente del estado de lectura (conserva el histórico).
+  activo         Boolean              @default(true)
+  retiradoEn     DateTime?
+  createdAt      DateTime             @default(now())
+  updatedAt      DateTime             @updatedAt
+
+  alerta Alerta @relation(fields: [alertaId], references: [id], onDelete: Cascade)
+  user   User   @relation("AlertaDestinatarioUser", fields: [userId], references: [id], onDelete: Restrict)
+
+  @@unique([alertaId, userId])
+  @@index([userId, activo, estadoPersonal])
+}
+
+// Historial append-only de ejecuciones del cron (NO es el mecanismo de bloqueo).
+model JobExecution {
+  id           String    @id @default(cuid())
+  jobCode      String
+  startedAt    DateTime  @default(now())
+  finishedAt   DateTime?
+  estado       EstadoJob @default(EN_CURSO)
+  procesados   Int       @default(0)
+  creados      Int       @default(0)
+  actualizados Int       @default(0)
+  errores      Int       @default(0)
+  mensaje      String?
+  createdAt    DateTime  @default(now())
+
+  @@index([jobCode, startedAt])
+}
+
+// Bloqueo recuperable por lease (evita solapamiento y no bloquea para siempre).
+model JobLock {
+  id          String   @id @default(cuid())
+  jobCode     String   @unique
+  lockToken   String
+  lockedUntil DateTime
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
 }

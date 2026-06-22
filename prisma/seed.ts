@@ -43,6 +43,24 @@ const PERMISSIONS: PermissionSeed[] = [
   { code: "recuperacion.editar", description: "Editar planes, inducciones y tareas" },
   { code: "recuperacion.cerrar", description: "Cerrar o cancelar planes de recuperación" },
   { code: "evidencias.gestionar", description: "Subir y eliminar evidencias" },
+  // Fase 6 — CRM (contactos, reuniones, acuerdos)
+  { code: "contactos.ver", description: "Ver contactos del colegio" },
+  { code: "contactos.gestionar", description: "Crear, editar y eliminar contactos" },
+  { code: "reuniones.ver", description: "Ver reuniones del colegio" },
+  { code: "reuniones.gestionar", description: "Crear y gestionar reuniones y participantes" },
+  { code: "acuerdos.ver", description: "Ver acuerdos" },
+  { code: "acuerdos.gestionar", description: "Crear y gestionar acuerdos" },
+  // Fase 7 — Tickets / SLA
+  { code: "tickets.ver", description: "Ver tickets" },
+  { code: "tickets.crear", description: "Crear tickets" },
+  { code: "tickets.gestionar", description: "Asignar, transicionar, comentar y adjuntar en tickets" },
+  { code: "tickets.cerrar", description: "Cerrar, cancelar o reabrir tickets" },
+  // Fase 8 — Alertas / notificaciones
+  { code: "notificaciones.ver", description: "Ver y gestionar las propias notificaciones" },
+  { code: "notificaciones.gestionar", description: "Administración global de notificaciones" },
+  // Fase 9 — Dashboard
+  { code: "dashboard.ver", description: "Ver el dashboard dentro del alcance permitido" },
+  { code: "dashboard.global", description: "Ver indicadores con alcance global" },
 ];
 
 const ALL = "ALL" as const;
@@ -71,7 +89,22 @@ const ROLES: RoleSeed[] = [
     code: "COMERCIAL",
     name: "Comercial",
     description: "Acceso comercial",
-    permissions: ["colegios.ver", "diagnosticos.ver", "recuperacion.ver"],
+    permissions: [
+      "colegios.ver",
+      "diagnosticos.ver",
+      "recuperacion.ver",
+      // Matriz: registrar interacciones/contactos, crear reuniones y asentar acuerdos.
+      "contactos.ver",
+      "contactos.gestionar",
+      "reuniones.ver",
+      "reuniones.gestionar",
+      "acuerdos.ver",
+      "acuerdos.gestionar",
+      // Fase 8/9: recibe notificaciones; dashboard con alcance global (ve listado global de colegios).
+      "notificaciones.ver",
+      "dashboard.ver",
+      "dashboard.global",
+    ],
   },
   {
     code: "ASESOR",
@@ -88,9 +121,67 @@ const ROLES: RoleSeed[] = [
       "recuperacion.editar",
       "recuperacion.cerrar",
       "evidencias.gestionar",
+      // Matriz: minutas de reuniones y acuerdos de sus colegios; ve contactos en la Ficha 360.
+      "contactos.ver",
+      "reuniones.ver",
+      "reuniones.gestionar",
+      "acuerdos.ver",
+      "acuerdos.gestionar",
+      // Matriz: crear tickets de acuerdos, completarlos y subir evidencias.
+      "tickets.ver",
+      "tickets.crear",
+      "tickets.gestionar",
+      "tickets.cerrar",
+      // Fase 8/9: recibe notificaciones; dashboard limitado a SUS colegios (sin alcance global).
+      "notificaciones.ver",
+      "dashboard.ver",
     ],
   },
 ];
+
+// --- Catálogos CRM (Fase 6) ---
+// Solo se siembran las MODALIDADES porque están definidas en los requisitos
+// (medios de contacto). Los tipos de contacto NO se siembran (no enumerados):
+// se crean desde Configuración. Idempotente y no destructivo (`update: {}`).
+const MODALIDADES_REUNION = [
+  { code: "WHATSAPP", nombre: "WhatsApp", requiereUbicacion: false, orden: 1 },
+  { code: "LLAMADA", nombre: "Llamada", requiereUbicacion: false, orden: 2 },
+  { code: "CORREO", nombre: "Correo", requiereUbicacion: false, orden: 3 },
+  { code: "VIDEOLLAMADA", nombre: "Videollamada", requiereUbicacion: true, orden: 4 },
+  { code: "PRESENCIAL", nombre: "Reunión presencial", requiereUbicacion: true, orden: 5 },
+];
+
+// --- Catálogos de tickets (Fase 7) ---
+// Prioridades y categorías mínimas (se desprenden del requisito: los tickets exigen
+// categoría/prioridad). Política SLA general de 24h (definida en los requisitos).
+const PRIORIDADES = [
+  { code: "ALTA", nombre: "Alta", nivel: 3, orden: 1 },
+  { code: "MEDIA", nombre: "Media", nivel: 2, orden: 2 },
+  { code: "BAJA", nombre: "Baja", nivel: 1, orden: 3 },
+];
+const CATEGORIAS_TICKET = [
+  { code: "ACUERDO", nombre: "Acuerdo", orden: 1 },
+  { code: "SOPORTE", nombre: "Soporte", orden: 2 },
+];
+// Política general (sin categoría/prioridad específicas) = aplica por defecto. 24h, "por vencer" 4h.
+const SLA_POLICIES = [{ code: "DEFAULT_24H", nombre: "SLA general 24 horas", resolucionHoras: 24, proximoAVencerHoras: 4, orden: 100 }];
+
+// --- Reglas de alerta (Fase 8) ---
+// Una por tipo (códigos estables). `update: {}` para no sobreescribir ajustes de la UI.
+const REGLAS_ALERTA = [
+  { tipo: "TICKET_PRIMERA_RESPUESTA_PROXIMA", anticipacionHoras: 4, severidad: "ADVERTENCIA", orden: 1 },
+  { tipo: "TICKET_PRIMERA_RESPUESTA_VENCIDA", anticipacionHoras: null, severidad: "CRITICA", orden: 2 },
+  { tipo: "TICKET_RESOLUCION_PROXIMA", anticipacionHoras: 4, severidad: "ADVERTENCIA", orden: 3 },
+  { tipo: "TICKET_RESOLUCION_VENCIDA", anticipacionHoras: null, severidad: "CRITICA", orden: 4 },
+  { tipo: "TICKET_SIN_RESPONSABLE", anticipacionHoras: null, severidad: "ADVERTENCIA", orden: 5 },
+  { tipo: "REUNION_PROXIMA", anticipacionHoras: 48, severidad: "INFO", orden: 6 },
+  { tipo: "SEGUIMIENTO_VENCIDO", anticipacionHoras: null, severidad: "ADVERTENCIA", orden: 7 },
+  { tipo: "ACUERDO_PROXIMO", anticipacionHoras: 24, severidad: "ADVERTENCIA", orden: 8 },
+  { tipo: "ACUERDO_VENCIDO", anticipacionHoras: null, severidad: "CRITICA", orden: 9 },
+  { tipo: "TAREA_PROXIMA", anticipacionHoras: 48, severidad: "INFO", orden: 10 },
+  { tipo: "TAREA_VENCIDA", anticipacionHoras: null, severidad: "ADVERTENCIA", orden: 11 },
+  { tipo: "PLAN_ATRASADO", anticipacionHoras: null, severidad: "ADVERTENCIA", orden: 12 },
+] as const;
 
 // --- Catálogos de diagnóstico (Fase 4) ---
 // Idempotentes y NO destructivos: `update: {}` para no sobreescribir valores
@@ -195,9 +286,40 @@ async function main() {
     });
   }
 
+  for (const m of MODALIDADES_REUNION) {
+    await prisma.modalidadReunion.upsert({
+      where: { code: m.code },
+      update: {}, // no sobrescribe nombre/flags editados desde Configuración
+      create: { code: m.code, nombre: m.nombre, requiereUbicacion: m.requiereUbicacion, orden: m.orden },
+    });
+  }
+
+  for (const p of PRIORIDADES) {
+    await prisma.prioridad.upsert({ where: { code: p.code }, update: {}, create: p });
+  }
+  for (const c of CATEGORIAS_TICKET) {
+    await prisma.categoriaTicket.upsert({ where: { code: c.code }, update: {}, create: c });
+  }
+  for (const s of SLA_POLICIES) {
+    await prisma.slaPolicy.upsert({
+      where: { code: s.code },
+      update: {},
+      create: { code: s.code, nombre: s.nombre, resolucionHoras: s.resolucionHoras, proximoAVencerHoras: s.proximoAVencerHoras, orden: s.orden },
+    });
+  }
+
+  for (const r of REGLAS_ALERTA) {
+    await prisma.reglaAlerta.upsert({
+      where: { tipo: r.tipo },
+      update: {}, // no sobreescribe parámetros ajustados desde Configuración
+      create: { tipo: r.tipo, anticipacionHoras: r.anticipacionHoras, severidad: r.severidad, orden: r.orden },
+    });
+  }
+
   console.log(
     `Seed completado: ${PERMISSIONS.length} permisos, ${ROLES.length} roles, ${ESTADOS_COLEGIO.length} estados de colegio, ` +
-      `${CALIFICACIONES.length} calificaciones, ${MODULOS_DIAGNOSTICO.length} módulos, ${RANGOS_SALUD.length} rangos, ${ESTADOS_TAREA.length} estados de tarea.`,
+      `${CALIFICACIONES.length} calificaciones, ${MODULOS_DIAGNOSTICO.length} módulos, ${RANGOS_SALUD.length} rangos, ${ESTADOS_TAREA.length} estados de tarea, ` +
+      `${MODALIDADES_REUNION.length} modalidades, ${PRIORIDADES.length} prioridades, ${CATEGORIAS_TICKET.length} categorías, ${SLA_POLICIES.length} política(s) SLA, ${REGLAS_ALERTA.length} reglas de alerta.`,
   );
 }
 

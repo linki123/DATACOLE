@@ -30,6 +30,8 @@ export default async function ConfiguracionDiagnosticoPage() {
         </div>
         <nav className="flex gap-3 text-sm">
           <Link href="/configuracion/recuperacion" className="text-zinc-600 underline dark:text-zinc-400">Recuperación</Link>
+          <Link href="/configuracion/crm" className="text-zinc-600 underline dark:text-zinc-400">CRM</Link>
+          <Link href="/configuracion/tickets" className="text-zinc-600 underline dark:text-zinc-400">Tickets</Link>
           <Link href="/dashboard" className="text-zinc-600 underline dark:text-zinc-400">Volver</Link>
         </nav>
       </div>
