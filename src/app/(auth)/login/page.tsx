@@ -14,14 +14,22 @@ export default async function LoginPage() {
   }
 
   return (
-    <div className="rounded-lg border border-zinc-200 bg-white p-6 shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
-      <div className="mb-6 text-center">
-        <h1 className="text-lg font-semibold text-zinc-900 dark:text-zinc-100">Iniciar sesión</h1>
-        <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-400">
-          Sistema de Gestión y Recuperación de Colegios
-        </p>
+    <div className="flex flex-col gap-6">
+      <div className="flex flex-col items-center gap-3 text-center">
+        <span className="flex size-14 items-center justify-center rounded-2xl bg-primary-500 text-2xl font-bold text-white shadow-lg">D</span>
+        <div>
+          <p className="text-xl font-semibold tracking-wide text-white">DATACOLE</p>
+          <p className="text-sm text-brand-200">Gestión y Recuperación de Colegios</p>
+        </div>
       </div>
-      <LoginForm />
+      <div className="surface-card animate-fade-in p-6">
+        <div className="mb-5">
+          <h1 className="text-lg font-semibold text-foreground">Iniciar sesión</h1>
+          <p className="mt-1 text-sm text-muted">Ingresa con tus credenciales corporativas.</p>
+        </div>
+        <LoginForm />
+      </div>
+      <p className="text-center text-xs text-brand-300">© DATACOLE · Plataforma interna</p>
     </div>
   );
 }

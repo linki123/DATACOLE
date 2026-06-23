@@ -1137,6 +1137,54 @@ crea **automáticamente** al finalizar el diagnóstico. Sin cambiar las fórmula
 
 ---
 
+## Rediseño UX/UI — Identidad DATACOLE (2026-06-22)
+
+Modernización visual integral (frontend/UX). **Sin** cambios en reglas de negocio, permisos,
+seguridad, cálculos, BD, servicios, repositorios ni Server Actions. **Sin migraciones.**
+
+### Fundación (impacto en toda la app)
+- **Tokens de marca** en `globals.css` (Tailwind v4 `@theme`): azul petróleo (`brand`), turquesa
+  (`primary`), naranja (`accent`), superficies/bordes/texto, sombras (`shadow-card/pop`), radios,
+  transiciones; `surface-card`, `focus-ring`, animaciones suaves y `prefers-reduced-motion`.
+- **Navegación nueva**: barra lateral DATACOLE colapsable + **drawer móvil** (`AppChrome`), grupos por
+  permisos (Operación/Soporte/Análisis/Administración) calculados en servidor (`nav-items`, solo
+  `iconKey` serializable), usuario+rol+logout, estado activo. Reemplaza la barra superior antigua
+  (`AppHeader`/`MainNav` eliminados).
+- **Color semántico centralizado** (`src/lib/ui/tono.ts`): `azul` → turquesa de marca; re-tematiza
+  KPIs y badges en toda la app. `StatCard`, `SectionCard` y `Button` migrados a tokens/superficies.
+
+### Componentes nuevos
+- `Toast` (`ToastProvider`/`useToast`, montado app-wide, accesible, auto-cierre, reduced-motion),
+  `Skeleton`/`SkeletonTable`, `Tabs` (accesible con teclado), `ActionCard`, `Button` (variante
+  `accent`). 
+
+### Páginas rediseñadas
+- **Login**: identidad DATACOLE (marca, petróleo/turquesa, acentos sutiles, `surface-card`).
+- **Dashboard**: saludo contextual, `PageHeader`, KPIs con `StatCard` **agrupados** (cartera/recuperación,
+  riesgo/vencimientos, soporte/productividad) con tono semántico + iconos + enlaces, filtros en
+  `SectionCard`, accesos rápidos con `ActionCard`.
+- **Recharts endurecido** (`DashboardCharts`): `min-w-0`, altura explícita, **guarda de datos vacíos**,
+  paleta de marca, alternativa textual y aria. Sin avisos de tamaño.
+- **Colegios (lista)**: `PageHeader` con acción principal/secundaria + filtros en `SectionCard`.
+- (Configuración ya usaba `PageHeader`+`ConfigTabs`+`StatCard` del bloque anterior.)
+
+### Documentación
+- `docs/DESIGN_SYSTEM.md`: paleta, tokens, componentes, patrones (tablas/formularios/gráficos),
+  accesibilidad y rendimiento.
+
+### Validación
+- `lint` 0 · `typecheck` ok · `test` **173** · `build` ok (1 aviso preexistente de Turbopack sobre
+  `next.config.ts`, ajeno al rediseño). QA visual con navegador/MCP: **no ejecutable en este entorno**
+  (sin navegador); pendiente de validar con `npm run dev`/MCP.
+
+### Pendiente (extensiones naturales sobre la fundación)
+- Rediseño profundo de tickets (timeline), alertas (agrupación por urgencia), recuperación/reporte de
+  inducción (ya con stepper) y formularios largos (FormSection/StickyFormActions).
+- Transformación tabla→tarjeta en móvil (`MobileDataCard`) en todos los listados.
+- Wiring de `Toast` a cada Server Action (infra lista; pendiente adopción por pantalla).
+
+---
+
 ## Iniciativa post-cierre (2026-06-22) — Mejoras solicitadas por jefatura
 
 Bloques: A identidad/idempotencia · B carga masiva · C roles/permisos UI · D visual ·

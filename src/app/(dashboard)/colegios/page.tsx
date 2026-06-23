@@ -2,7 +2,10 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { AccessDenied } from "@/components/ui/AccessDenied";
+import { Building2 } from "lucide-react";
+import { PageHeader } from "@/components/ui/PageHeader";
 import { Pagination } from "@/components/ui/Pagination";
+import { SectionCard } from "@/components/ui/SectionCard";
 import { fieldControlClass } from "@/components/ui/FormField";
 import { buttonClasses } from "@/components/ui/Button";
 import { ColegiosTable } from "@/components/colegios/ColegiosTable";
@@ -54,18 +57,19 @@ export default async function ColegiosPage({ searchParams }: { searchParams: Pro
 
   return (
     <div className="flex flex-col gap-6">
-      <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-semibold tracking-tight">Colegios</h1>
-        <div className="flex items-center gap-2">
-          {canImport ? (
-            <Link href="/colegios/importar" className={buttonClasses("secondary")}>Importar</Link>
-          ) : null}
-          {canCreate ? (
-            <Link href="/colegios/nuevo" className={buttonClasses("primary")}>Nuevo colegio</Link>
-          ) : null}
-        </div>
-      </div>
+      <PageHeader
+        icon={Building2}
+        title="Colegios"
+        description="Gestiona la cartera, asignaciones y progreso de cada institución."
+        actions={
+          <>
+            {canImport ? <Link href="/colegios/importar" className={buttonClasses("secondary")}>Carga masiva</Link> : null}
+            {canCreate ? <Link href="/colegios/nuevo" className={buttonClasses("primary")}>Nuevo colegio</Link> : null}
+          </>
+        }
+      />
 
+      <SectionCard title="Filtros" className="gap-3">
       <form method="get" className="flex flex-wrap items-end gap-3">
         {sort ? <input type="hidden" name="sort" value={sort.field} /> : null}
         {sort ? <input type="hidden" name="dir" value={sort.dir} /> : null}
@@ -94,8 +98,9 @@ export default async function ColegiosPage({ searchParams }: { searchParams: Pro
             <option value="inactive">Inactivos</option>
           </select>
         </div>
-        <button type="submit" className="rounded-md border border-zinc-300 px-4 py-2 text-sm font-medium hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800">Filtrar</button>
+        <button type="submit" className={buttonClasses("secondary")}>Filtrar</button>
       </form>
+      </SectionCard>
 
       <ColegiosTable data={result.items} sort={tableSort} />
 

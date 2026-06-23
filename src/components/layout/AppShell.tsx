@@ -1,6 +1,8 @@
 import type { ReactNode } from "react";
-import { AppHeader } from "@/components/layout/AppHeader";
-import type { CurrentUser } from "@/lib/rbac";
+import { AppChrome } from "@/components/layout/AppChrome";
+import { buildNavGroups } from "@/components/layout/nav-items";
+import { hasPermission, type CurrentUser } from "@/lib/rbac";
+import { contarNoLeidas } from "@/modules/alertas/services/alerta-service";
 
 type AppShellProps = {
   children: ReactNode;
@@ -8,15 +10,17 @@ type AppShellProps = {
 };
 
 /**
- * Estructura visual base del área interna (cabecera + contenedor principal
- * responsive). Se aplica desde el layout del grupo `(dashboard)`; las páginas
- * públicas y de autenticación no la heredan.
+ * Estructura visual base del área interna: barra lateral DATACOLE (colapsable en
+ * escritorio, drawer en móvil) + contenido. Los grupos de navegación se calculan en
+ * el servidor según permisos y se pasan al chrome (cliente) solo como datos
+ * serializables (iconKey, no componentes). Las páginas públicas no la heredan.
  */
-export function AppShell({ children, user }: AppShellProps) {
+export async function AppShell({ children, user }: AppShellProps) {
+  const noLeidas = hasPermission(user, "notificaciones.ver") ? await contarNoLeidas() : 0;
+  const groups = buildNavGroups(user, noLeidas);
   return (
-    <div className="flex min-h-screen flex-col bg-zinc-50 dark:bg-zinc-950">
-      <AppHeader user={user} />
-      <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 lg:px-8">{children}</main>
-    </div>
+    <AppChrome groups={groups} user={{ name: user.name, roleName: user.role.name }}>
+      {children}
+    </AppChrome>
   );
 }

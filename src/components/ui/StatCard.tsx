@@ -20,22 +20,22 @@ export function StatCard({
   href?: string;
 }) {
   const body = (
-    <div className="flex items-start gap-3 rounded-lg border border-zinc-200 p-4 transition-colors dark:border-zinc-800">
+    <div className="surface-card flex items-start gap-3 p-4 transition-colors">
       {Icon ? (
         <span className={`flex size-9 shrink-0 items-center justify-center rounded-md ${TONO_SOFT[tono]}`}>
           <Icon className="size-5" aria-hidden />
         </span>
       ) : null}
       <div className="min-w-0">
-        <p className="truncate text-xs uppercase tracking-wide text-zinc-500">{label}</p>
-        <p className="mt-0.5 text-2xl font-semibold tabular-nums">{value}</p>
-        {hint ? <p className="text-xs text-zinc-500">{hint}</p> : null}
+        <p className="truncate text-xs uppercase tracking-wide text-muted">{label}</p>
+        <p className="mt-0.5 text-2xl font-semibold tabular-nums text-foreground">{value}</p>
+        {hint ? <p className="text-xs text-muted">{hint}</p> : null}
       </div>
     </div>
   );
   if (href) {
     return (
-      <Link href={href} className="block rounded-lg outline-none hover:border-zinc-300 focus-visible:ring-2 focus-visible:ring-sky-500 dark:hover:border-zinc-700">
+      <Link href={href} className="block rounded-lg transition-transform hover:-translate-y-0.5 hover:shadow-pop focus-ring">
         {body}
       </Link>
     );

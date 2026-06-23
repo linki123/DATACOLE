@@ -1,16 +1,29 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import { redirect } from "next/navigation";
+import {
+  Building2,
+  CalendarClock,
+  ClipboardList,
+  FileText,
+  Settings,
+  Ticket,
+  TriangleAlert,
+  UserCog,
+  Users,
+} from "lucide-react";
 import { GraficoBarras, GraficoTorta } from "@/components/dashboard/DashboardCharts";
+import { ActionCard } from "@/components/ui/ActionCard";
+import { Button } from "@/components/ui/Button";
+import { PageHeader } from "@/components/ui/PageHeader";
+import { SectionCard } from "@/components/ui/SectionCard";
+import { StatCard } from "@/components/ui/StatCard";
 import { fieldControlClass } from "@/components/ui/FormField";
 import { hasPermission } from "@/lib/rbac";
 import { getSessionUser } from "@/lib/session";
 import { getDashboard, getOpcionesFiltro } from "@/modules/dashboard/services/dashboard-service";
 import type { DashboardData, DashboardFiltros } from "@/modules/dashboard/types";
 
-export const metadata: Metadata = { title: "Panel | Sistema de Gestión de Colegios" };
-
-type Card = { href: string; title: string; description: string };
+export const metadata: Metadata = { title: "Panel | DATACOLE" };
 
 function one(v: string | string[] | undefined): string {
   return (Array.isArray(v) ? v[0] : v ?? "").trim();
@@ -20,38 +33,30 @@ function parseFecha(v: string): Date | undefined {
   const d = new Date(v);
   return Number.isNaN(d.getTime()) ? undefined : d;
 }
-
-function Kpi({ label, value, periodo }: { label: string; value: string | number; periodo?: boolean }) {
-  return (
-    <div className="rounded-lg border border-zinc-200 p-4 dark:border-zinc-800">
-      <p className="text-xs uppercase text-zinc-500">
-        {label} {periodo ? <span className="rounded bg-zinc-100 px-1 text-[10px] dark:bg-zinc-800">periodo</span> : <span className="rounded bg-sky-100 px-1 text-[10px] text-sky-700 dark:bg-sky-950/40 dark:text-sky-300">actual</span>}
-      </p>
-      <p className="mt-1 text-2xl font-semibold tabular-nums">{value}</p>
-    </div>
-  );
-}
-
 function pct(c: { cumplidos: number; total: number }): string {
   if (c.total === 0) return "—";
-  return `${c.cumplidos}/${c.total} (${Math.round((c.cumplidos / c.total) * 100)}%)`;
+  return `${Math.round((c.cumplidos / c.total) * 100)}%`;
+}
+function saludo(): string {
+  const h = new Date().getHours();
+  if (h < 12) return "Buenos días";
+  if (h < 19) return "Buenas tardes";
+  return "Buenas noches";
 }
 
 export default async function DashboardHomePage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const user = await getSessionUser();
   if (!user) redirect("/login");
 
-  const cards: Card[] = [
-    hasPermission(user, "usuarios.ver") && { href: "/usuarios", title: "Usuarios", description: "Gestiona usuarios, roles y perfiles de asesor." },
-    hasPermission(user, "colegios.ver") && { href: "/colegios", title: "Colegios", description: "Administra colegios, estado y datos de contacto." },
-    hasPermission(user, "asesores.ver") && { href: "/asesores", title: "Asesores", description: "Carga, semáforo y asignación de colegios." },
-    hasPermission(user, "recuperacion.ver") && { href: "/recuperacion", title: "Recuperación", description: "Matriz de seguimiento de inducciones por colegio." },
-    hasPermission(user, "tickets.ver") && { href: "/tickets", title: "Tickets", description: "Mesa de acuerdos: estados, SLA y seguimiento." },
-    hasPermission(user, "notificaciones.ver") && { href: "/alertas", title: "Notificaciones", description: "Alertas operativas dirigidas a ti." },
-    hasPermission(user, "reportes.exportar") && { href: "/reportes", title: "Reportes", description: "Exporta colegios, diagnósticos, CRM, tickets y ejecutivo en PDF/Excel." },
-    hasPermission(user, "configuracion.gestionar") && { href: "/configuracion/diagnostico", title: "Configuración", description: "Diagnóstico, recuperación, CRM, tickets, alertas, estados y semáforo." },
-    { href: "/perfil/seguridad", title: "Mi seguridad", description: "Cambia tu contraseña." },
-  ].filter((c): c is Card => Boolean(c));
+  const accesos = [
+    hasPermission(user, "colegios.ver") && { href: "/colegios", title: "Colegios", description: "Cartera, asignaciones y progreso.", icon: Building2, tono: "azul" as const },
+    hasPermission(user, "recuperacion.ver") && { href: "/recuperacion", title: "Recuperación", description: "Seguimiento de inducciones por colegio.", icon: ClipboardList, tono: "verde" as const },
+    hasPermission(user, "tickets.ver") && { href: "/tickets", title: "Tickets", description: "Mesa de acuerdos: estados y SLA.", icon: Ticket, tono: "ambar" as const },
+    hasPermission(user, "asesores.ver") && { href: "/asesores", title: "Asesores", description: "Carga y asignación de colegios.", icon: Users, tono: "azul" as const },
+    hasPermission(user, "reportes.exportar") && { href: "/reportes", title: "Reportes", description: "Exporta en PDF/Excel.", icon: FileText, tono: "azul" as const },
+    hasPermission(user, "usuarios.ver") && { href: "/usuarios", title: "Usuarios", description: "Usuarios, roles y perfiles.", icon: UserCog, tono: "gris" as const },
+    hasPermission(user, "configuracion.gestionar") && { href: "/configuracion/diagnostico", title: "Configuración", description: "Catálogos y parámetros del sistema.", icon: Settings, tono: "gris" as const },
+  ].filter((c): c is { href: string; title: string; description: string; icon: typeof Building2; tono: "azul" | "verde" | "ambar" | "gris" } => Boolean(c));
 
   const verDashboard = hasPermission(user, "dashboard.ver");
   const sp = await searchParams;
@@ -70,71 +75,71 @@ export default async function DashboardHomePage({ searchParams }: { searchParams
 
   return (
     <div className="flex flex-col gap-8">
-      <div>
-        <h1 className="text-2xl font-semibold tracking-tight">Panel</h1>
-        <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-400">Bienvenido, {user.name}.</p>
-      </div>
-
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        {cards.map((card) => (
-          <Link key={card.href} href={card.href} className="rounded-lg border border-zinc-200 p-5 transition-colors hover:border-zinc-300 hover:bg-zinc-50 dark:border-zinc-800 dark:hover:border-zinc-700 dark:hover:bg-zinc-900">
-            <h2 className="text-base font-semibold text-zinc-900 dark:text-zinc-100">{card.title}</h2>
-            <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-400">{card.description}</p>
-          </Link>
-        ))}
-      </div>
+      <PageHeader title={`${saludo()}, ${user.name.split(" ")[0]}`} description="Resumen del estado operativo de la plataforma." />
 
       {verDashboard && data && opciones ? (
-        <div className="flex flex-col gap-6">
-          <div className="flex items-center justify-between">
-            <h2 className="text-lg font-medium">Indicadores {data.alcanceGlobal ? "(global)" : "(mis colegios)"}</h2>
-          </div>
+        <>
+          <SectionCard
+            title={`Indicadores ${data.alcanceGlobal ? "· alcance global" : "· mis colegios"}`}
+            description="Filtra por periodo y alcance. Los indicadores marcados como «periodo» dependen del rango."
+          >
+            <form className="flex flex-wrap items-end gap-2" method="get">
+              <label className="text-xs text-muted">Desde<input name="desde" type="date" defaultValue={one(sp.desde)} className={`${fieldControlClass} mt-1 block w-40`} /></label>
+              <label className="text-xs text-muted">Hasta<input name="hasta" type="date" defaultValue={one(sp.hasta)} className={`${fieldControlClass} mt-1 block w-40`} /></label>
+              {opciones.global ? (
+                <>
+                  <label className="text-xs text-muted">Asesor
+                    <select name="asesorProfileId" defaultValue={filtros.asesorProfileId ?? ""} className={`${fieldControlClass} mt-1 block w-44`}>
+                      <option value="">Todos</option>
+                      {opciones.asesores.map((a) => <option key={a.id} value={a.id}>{a.nombre}</option>)}
+                    </select>
+                  </label>
+                  <label className="text-xs text-muted">Ciudad
+                    <select name="ciudad" defaultValue={filtros.ciudad ?? ""} className={`${fieldControlClass} mt-1 block w-40`}>
+                      <option value="">Todas</option>
+                      {opciones.ciudades.map((c) => <option key={c} value={c}>{c}</option>)}
+                    </select>
+                  </label>
+                  <label className="text-xs text-muted">Estado
+                    <select name="estadoColegioId" defaultValue={filtros.estadoColegioId ?? ""} className={`${fieldControlClass} mt-1 block w-40`}>
+                      <option value="">Todos</option>
+                      {opciones.estados.map((e) => <option key={e.id} value={e.id}>{e.nombre}</option>)}
+                    </select>
+                  </label>
+                </>
+              ) : null}
+              <Button type="submit" variant="primary">Aplicar</Button>
+            </form>
+          </SectionCard>
 
-          <form className="flex flex-wrap items-end gap-2" method="get">
-            <label className="text-xs">Desde<input name="desde" type="date" defaultValue={one(sp.desde)} className={`${fieldControlClass} block w-40`} /></label>
-            <label className="text-xs">Hasta<input name="hasta" type="date" defaultValue={one(sp.hasta)} className={`${fieldControlClass} block w-40`} /></label>
-            {opciones.global ? (
-              <>
-                <label className="text-xs">Asesor
-                  <select name="asesorProfileId" defaultValue={filtros.asesorProfileId ?? ""} className={`${fieldControlClass} block w-44`}>
-                    <option value="">Todos</option>
-                    {opciones.asesores.map((a) => <option key={a.id} value={a.id}>{a.nombre}</option>)}
-                  </select>
-                </label>
-                <label className="text-xs">Ciudad
-                  <select name="ciudad" defaultValue={filtros.ciudad ?? ""} className={`${fieldControlClass} block w-40`}>
-                    <option value="">Todas</option>
-                    {opciones.ciudades.map((c) => <option key={c} value={c}>{c}</option>)}
-                  </select>
-                </label>
-                <label className="text-xs">Estado
-                  <select name="estadoColegioId" defaultValue={filtros.estadoColegioId ?? ""} className={`${fieldControlClass} block w-40`}>
-                    <option value="">Todos</option>
-                    {opciones.estados.map((e) => <option key={e.id} value={e.id}>{e.nombre}</option>)}
-                  </select>
-                </label>
-              </>
-            ) : null}
-            <button type="submit" className="rounded-md border border-zinc-300 px-3 py-2 text-sm dark:border-zinc-700">Aplicar</button>
-          </form>
+          <section className="flex flex-col gap-3">
+            <h2 className="text-sm font-semibold uppercase tracking-wide text-muted">Cartera y recuperación</h2>
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+              <StatCard label="Colegios activos" value={data.colegios.activos} icon={Building2} tono="azul" href={hasPermission(user, "colegios.ver") ? "/colegios" : undefined} />
+              <StatCard label="Sin asesor" value={data.colegios.sinAsignar} icon={Users} tono={data.colegios.sinAsignar > 0 ? "ambar" : "verde"} />
+              <StatCard label="Planes activos" value={data.recuperacion.activos} icon={ClipboardList} tono="azul" href={hasPermission(user, "recuperacion.ver") ? "/recuperacion" : undefined} />
+              <StatCard label="Planes atrasados" value={data.recuperacion.atrasados} icon={TriangleAlert} tono={data.recuperacion.atrasados > 0 ? "rojo" : "verde"} />
+            </div>
+          </section>
 
-          <section className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
-            <Kpi label="Colegios activos" value={data.colegios.activos} />
-            <Kpi label="Sin asesor" value={data.colegios.sinAsignar} />
-            <Kpi label="Sin diagnóstico" value={data.diagnostico.sinDiagnostico} />
-            <Kpi label="Diagnósticos finalizados" value={data.diagnostico.finalizadosPeriodo} periodo />
-            <Kpi label="Planes activos" value={data.recuperacion.activos} />
-            <Kpi label="Planes atrasados" value={data.recuperacion.atrasados} />
-            <Kpi label="Tareas vencidas" value={data.recuperacion.tareasVencidas} />
-            <Kpi label="Acuerdos vencidos" value={data.crm.acuerdosVencidos} />
-            <Kpi label="Reuniones próximas" value={data.crm.reunionesProximas} />
-            <Kpi label="Contactos principales faltantes" value={data.crm.contactosPrincipalesFaltantes} />
-            <Kpi label="Tickets sin responsable" value={data.tickets.sinResponsable} />
-            <Kpi label="Tickets vencidos" value={data.tickets.vencidos} />
-            <Kpi label="Cumplimiento resolución" value={pct(data.tickets.cumplimientoResolucion)} periodo />
-            <Kpi label="Cumplimiento 1.ª respuesta" value={pct(data.tickets.cumplimientoPrimeraRespuesta)} periodo />
-            <Kpi label="Prom. resolución (h)" value={data.tickets.promedioResolucionHoras ?? "—"} periodo />
-            <Kpi label="Prom. 1.ª respuesta (h)" value={data.tickets.promedioPrimeraRespuestaHoras ?? "—"} periodo />
+          <section className="flex flex-col gap-3">
+            <h2 className="text-sm font-semibold uppercase tracking-wide text-muted">Riesgo y vencimientos</h2>
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+              <StatCard label="Sin diagnóstico" value={data.diagnostico.sinDiagnostico} icon={TriangleAlert} tono={data.diagnostico.sinDiagnostico > 0 ? "ambar" : "verde"} />
+              <StatCard label="Tareas vencidas" value={data.recuperacion.tareasVencidas} icon={CalendarClock} tono={data.recuperacion.tareasVencidas > 0 ? "rojo" : "verde"} />
+              <StatCard label="Acuerdos vencidos" value={data.crm.acuerdosVencidos} icon={CalendarClock} tono={data.crm.acuerdosVencidos > 0 ? "rojo" : "verde"} />
+              <StatCard label="Reuniones próximas" value={data.crm.reunionesProximas} icon={CalendarClock} tono="azul" />
+            </div>
+          </section>
+
+          <section className="flex flex-col gap-3">
+            <h2 className="text-sm font-semibold uppercase tracking-wide text-muted">Soporte y productividad</h2>
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+              <StatCard label="Tickets sin responsable" value={data.tickets.sinResponsable} icon={Ticket} tono={data.tickets.sinResponsable > 0 ? "ambar" : "verde"} href={hasPermission(user, "tickets.ver") ? "/tickets" : undefined} />
+              <StatCard label="Tickets vencidos" value={data.tickets.vencidos} icon={TriangleAlert} tono={data.tickets.vencidos > 0 ? "rojo" : "verde"} href={hasPermission(user, "tickets.ver") ? "/tickets" : undefined} />
+              <StatCard label="Cumplimiento resolución" value={pct(data.tickets.cumplimientoResolucion)} icon={Ticket} tono="verde" hint="en el periodo" />
+              <StatCard label="Prom. resolución (h)" value={data.tickets.promedioResolucionHoras ?? "—"} icon={CalendarClock} tono="azul" hint="en el periodo" />
+            </div>
           </section>
 
           <section className="grid grid-cols-1 gap-4 lg:grid-cols-3">
@@ -142,7 +147,18 @@ export default async function DashboardHomePage({ searchParams }: { searchParams
             <GraficoBarras titulo="Tickets por estado" datos={data.tickets.porEstado} />
             <GraficoBarras titulo="Colegios por estado" datos={data.colegios.porEstado} />
           </section>
-        </div>
+        </>
+      ) : null}
+
+      {accesos.length > 0 ? (
+        <section className="flex flex-col gap-3">
+          <h2 className="text-sm font-semibold uppercase tracking-wide text-muted">Accesos rápidos</h2>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {accesos.map((c) => (
+              <ActionCard key={c.href} href={c.href} title={c.title} description={c.description} icon={c.icon} tono={c.tono} />
+            ))}
+          </div>
+        </section>
       ) : null}
     </div>
   );

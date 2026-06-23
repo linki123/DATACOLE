@@ -1,17 +1,18 @@
 import type { ButtonHTMLAttributes } from "react";
 import { cn } from "@/lib/utils";
 
-export type ButtonVariant = "primary" | "secondary" | "danger" | "ghost";
+export type ButtonVariant = "primary" | "secondary" | "danger" | "ghost" | "accent";
 export type ButtonSize = "sm" | "md";
 
 const BASE =
-  "inline-flex items-center justify-center gap-1.5 rounded-md font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-sky-500 disabled:opacity-60 disabled:pointer-events-none";
+  "inline-flex items-center justify-center gap-1.5 rounded-md font-medium transition-colors duration-150 outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-1 disabled:opacity-60 disabled:pointer-events-none";
 
 const VARIANTES: Record<ButtonVariant, string> = {
-  primary: "bg-sky-600 text-white hover:bg-sky-700",
-  secondary: "border border-zinc-300 text-zinc-800 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-100 dark:hover:bg-zinc-800",
-  danger: "bg-red-600 text-white hover:bg-red-700",
-  ghost: "text-zinc-700 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800",
+  primary: "bg-primary-600 text-white shadow-sm hover:bg-primary-700",
+  secondary: "border border-app-border bg-surface text-foreground hover:bg-surface-muted",
+  danger: "bg-red-600 text-white shadow-sm hover:bg-red-700",
+  ghost: "text-foreground hover:bg-surface-muted",
+  accent: "bg-accent-500 text-white shadow-sm hover:bg-accent-600",
 };
 
 const TAMANOS: Record<ButtonSize, string> = {
