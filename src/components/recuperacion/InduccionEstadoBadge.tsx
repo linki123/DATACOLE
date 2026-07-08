@@ -1,4 +1,4 @@
-import { Circle, CircleAlert, CircleCheck, CircleDot, TriangleAlert, type LucideIcon } from "lucide-react";
+import { Circle, CircleAlert, CircleCheck, CircleDot, type LucideIcon } from "lucide-react";
 import { ESTADO_INDUCCION_LABEL, ESTADO_INDUCCION_TONO, type EstadoInduccion } from "@/modules/recuperacion/induccion-estado";
 import type { Tono } from "@/lib/progress";
 
@@ -20,7 +20,6 @@ const ICONO: Record<EstadoInduccion, LucideIcon> = {
   PENDIENTE: Circle,
   EN_PROGRESO: CircleDot,
   COMPLETADA: CircleCheck,
-  VENCIDA: TriangleAlert,
 };
 
 /**

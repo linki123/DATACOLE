@@ -14,10 +14,9 @@ vi.mock("@/lib/permissions", () => ({
 import { requirePermission } from "@/lib/permissions";
 import * as service from "@/modules/recuperacion/services/plan-service";
 import { registrarReporte } from "@/modules/recuperacion/services/reporte-induccion-service";
-import type { TareaInput, TareaOperativaInput } from "@/modules/recuperacion/schemas/plan-schema";
+import type { TareaInput } from "@/modules/recuperacion/schemas/plan-schema";
 
-const tareaEstructura: TareaInput = { titulo: "T", peso: 1, descripcion: undefined, estadoTareaId: undefined, responsableUserId: undefined, acuerdos: undefined, proximaAccion: undefined, proximaFecha: undefined, observaciones: undefined };
-const tareaOperativa: TareaOperativaInput = {};
+const tareaEstructura: TareaInput = { titulo: "T", peso: 1, descripcion: undefined };
 
 describe("Permisos de recuperación: estructura vs operativo", () => {
   beforeEach(() => vi.clearAllMocks());
@@ -43,12 +42,12 @@ describe("Permisos de recuperación: estructura vs operativo", () => {
     expect(requirePermission).toHaveBeenCalledWith("configuracion.gestionar");
   });
 
-  it("actualizar avance operativo exige solo recuperacion.editar", async () => {
-    await expect(service.actualizarTareaOperativa("t", tareaOperativa)).rejects.toThrow();
+  it("marcar/desmarcar un criterio exige solo recuperacion.editar", async () => {
+    await expect(service.cambiarCompletado("t", true)).rejects.toThrow();
     expect(requirePermission).toHaveBeenCalledWith("recuperacion.editar");
   });
-  it("cambiar avance exige recuperacion.editar", async () => {
-    await expect(service.cambiarAvance("t", 50)).rejects.toThrow();
+  it("comentar un criterio exige recuperacion.editar", async () => {
+    await expect(service.cambiarComentario("t", "nota")).rejects.toThrow();
     expect(requirePermission).toHaveBeenCalledWith("recuperacion.editar");
   });
   it("incorporar una inducción oficial exige recuperacion.editar (plantilla activa)", async () => {

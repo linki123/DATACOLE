@@ -11,7 +11,7 @@ import { hasPermission } from "@/lib/rbac";
 import { getSessionUser } from "@/lib/session";
 import { getRecuperacionConfig } from "@/modules/configuracion/services/recuperacion-config-service";
 
-export const metadata: Metadata = { title: "Configuración de recuperación | Sistema de Gestión de Colegios" };
+export const metadata: Metadata = { title: "Configuración de Ruta de Inducciones | Sistema de Gestión de Colegios" };
 
 export default async function ConfiguracionRecuperacionPage() {
   const user = await getSessionUser();
@@ -24,7 +24,7 @@ export default async function ConfiguracionRecuperacionPage() {
     <div className="flex flex-col gap-6">
       <PageHeader
         icon={Settings}
-        title="Configuración de recuperación"
+        title="Configuración de Ruta de Inducciones"
         description="Catálogo de inducciones (con tareas plantilla) y estados de tarea. Códigos estables."
       />
       <ConfigTabs />

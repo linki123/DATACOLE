@@ -6,12 +6,13 @@ import { cn } from "@/lib/utils";
 
 const TABS: { href: string; label: string }[] = [
   { href: "/configuracion/diagnostico", label: "Diagnóstico" },
-  { href: "/configuracion/recuperacion", label: "Recuperación" },
+  { href: "/configuracion/recuperacion", label: "Ruta de Inducciones" },
   { href: "/configuracion/colegios", label: "Estados de colegio" },
-  { href: "/configuracion/tickets", label: "Tickets" },
   { href: "/configuracion/crm", label: "CRM" },
   { href: "/configuracion/alertas", label: "Alertas" },
   { href: "/configuracion/asesores", label: "Asesores" },
+  { href: "/configuracion/metas", label: "Metas" },
+  { href: "/configuracion/cumplimiento", label: "Cumplimiento diario" },
   { href: "/configuracion/roles", label: "Roles y permisos" },
 ];
 

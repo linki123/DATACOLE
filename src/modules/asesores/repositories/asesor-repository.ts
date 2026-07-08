@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import type { DbClient } from "@/lib/db";
 import { ROLE_ASESOR } from "@/modules/rbac/constants";
+import { MAX_COLEGIOS_DEFAULT } from "@/modules/asesores/schemas/asesor-schema";
 
 export type AsesorProfileRef = { id: string; deletedAt: Date | null };
 
@@ -142,8 +143,17 @@ export async function findAsesorParaImport(
   };
 }
 
-export async function createProfile(db: DbClient, userId: string): Promise<void> {
-  await db.asesorProfile.create({ data: { userId } });
+export async function createProfile(
+  db: DbClient,
+  userId: string,
+  maxColegios: number = MAX_COLEGIOS_DEFAULT,
+): Promise<void> {
+  await db.asesorProfile.create({ data: { userId, maxColegios } });
+}
+
+/** Actualiza el límite de colegios asignables de un perfil de asesor. */
+export async function updateMaxColegios(db: DbClient, id: string, maxColegios: number): Promise<void> {
+  await db.asesorProfile.update({ where: { id }, data: { maxColegios } });
 }
 
 export async function reactivateProfile(db: DbClient, id: string): Promise<void> {

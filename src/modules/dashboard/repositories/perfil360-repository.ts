@@ -23,22 +23,15 @@ export async function planActivo(colegioId: string, db: DbClient = prisma) {
   });
 }
 
-export async function proximasTareas(colegioId: string, db: DbClient = prisma) {
+/** Criterios (checklist) pendientes de la ruta activa del colegio (sin marcar). */
+export async function criteriosPendientes(colegioId: string, db: DbClient = prisma) {
   const rows = await db.tareaPlan.findMany({
-    where: { deletedAt: null, avance: { lt: 100 }, proximaFecha: { not: null }, planInduccion: { deletedAt: null, plan: { colegioId, deletedAt: null, estado: { in: ["ABIERTO", "EN_PROGRESO"] } } } },
-    orderBy: { proximaFecha: "asc" },
+    where: { deletedAt: null, completado: false, planInduccion: { deletedAt: null, plan: { colegioId, deletedAt: null, estado: { in: ["ABIERTO", "EN_PROGRESO"] } } } },
+    orderBy: [{ planInduccion: { orden: "asc" } }, { orden: "asc" }],
     take: 5,
-    select: { id: true, titulo: true, proximaFecha: true, avance: true },
+    select: { id: true, titulo: true, planInduccion: { select: { nombre: true } } },
   });
-  return rows;
-}
-
-export async function ticketsResumen(colegioId: string, ahora: Date, db: DbClient = prisma): Promise<{ abiertos: number; vencidos: number }> {
-  const [abiertos, vencidos] = await Promise.all([
-    db.ticket.count({ where: { colegioId, deletedAt: null, estado: { in: ["ABIERTO", "ASIGNADO", "EN_PROGRESO"] } } }),
-    db.ticket.count({ where: { colegioId, deletedAt: null, estado: { in: ["ABIERTO", "ASIGNADO", "EN_PROGRESO"] }, fechaResolucion: null, fechaLimite: { lt: ahora } } }),
-  ]);
-  return { abiertos, vencidos };
+  return rows.map((r) => ({ id: r.id, titulo: r.titulo, induccionNombre: r.planInduccion.nombre }));
 }
 
 export async function alertasActivasCount(colegioId: string, db: DbClient = prisma): Promise<number> {
@@ -49,13 +42,11 @@ export type ActividadItem = { tipo: string; texto: string; fecha: Date };
 
 /** Actividad reciente: últimas filas por entidad (consultas acotadas), fusionadas y ordenadas. */
 export async function actividadReciente(colegioId: string, db: DbClient = prisma): Promise<ActividadItem[]> {
-  const [tickets, reuniones, diagnosticos] = await Promise.all([
-    db.ticket.findMany({ where: { colegioId, deletedAt: null }, orderBy: { createdAt: "desc" }, take: 5, select: { asunto: true, createdAt: true } }),
+  const [reuniones, diagnosticos] = await Promise.all([
     db.reunion.findMany({ where: { colegioId, deletedAt: null }, orderBy: { createdAt: "desc" }, take: 5, select: { asunto: true, createdAt: true } }),
     db.diagnostico.findMany({ where: { colegioId, deletedAt: null }, orderBy: { createdAt: "desc" }, take: 5, select: { estado: true, createdAt: true } }),
   ]);
   const items: ActividadItem[] = [
-    ...tickets.map((t) => ({ tipo: "Ticket", texto: t.asunto, fecha: t.createdAt })),
     ...reuniones.map((r) => ({ tipo: "Reunión", texto: r.asunto, fecha: r.createdAt })),
     ...diagnosticos.map((d) => ({ tipo: "Diagnóstico", texto: d.estado === "FINALIZADO" ? "Diagnóstico finalizado" : "Diagnóstico en borrador", fecha: d.createdAt })),
   ];

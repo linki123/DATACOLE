@@ -216,27 +216,17 @@ export async function softDeletePlanInduccion(db: DbClient, id: string): Promise
   await db.planInduccion.update({ where: { id }, data: { deletedAt: new Date() } });
 }
 
-export async function listInduccionesForProgreso(planId: string, db: DbClient): Promise<{ peso: number; progreso: number }[]> {
-  const rows = await db.planInduccion.findMany({ where: { planId, deletedAt: null }, select: { peso: true, progreso: true } });
-  return rows.map((r) => ({ peso: r.peso, progreso: Number(r.progreso) }));
-}
-
 export async function updateProgresoInduccion(db: DbClient, id: string, progreso: number): Promise<void> {
   await db.planInduccion.update({ where: { id }, data: { progreso } });
 }
 
 // --------- Tareas ---------
 
+// Datos ESTRUCTURALES de un criterio (jefatura). El estado (completado/comentario) NO va aquí.
 export type TareaWriteData = {
   titulo: string;
   descripcion: string | null;
   peso: number;
-  estadoTareaId: string | null;
-  responsableUserId: string | null;
-  acuerdos: string | null;
-  proximaAccion: string | null;
-  proximaFecha: Date | null;
-  observaciones: string | null;
 };
 
 export async function nextTareaOrden(planInduccionId: string, db: DbClient): Promise<number> {
@@ -248,7 +238,8 @@ export async function createTarea(
   db: DbClient,
   data: TareaWriteData & { planInduccionId: string; orden: number },
 ): Promise<{ id: string }> {
-  return db.tareaPlan.create({ data: { ...data, avance: 0 }, select: { id: true } });
+  // El criterio nace SIN marcar (completado = false por defecto).
+  return db.tareaPlan.create({ data, select: { id: true } });
 }
 
 export async function getTareaConPlan(
@@ -275,29 +266,44 @@ export async function updateTarea(db: DbClient, id: string, data: TareaWriteData
   await db.tareaPlan.update({ where: { id }, data });
 }
 
-/** Campos OPERATIVOS de una tarea (sin tocar título/descripción/peso/orden — estructura). */
-export type TareaOperativaData = {
-  estadoTareaId: string | null;
-  responsableUserId: string | null;
-  acuerdos: string | null;
-  proximaAccion: string | null;
-  proximaFecha: Date | null;
-  observaciones: string | null;
-};
-export async function updateTareaOperativa(db: DbClient, id: string, data: TareaOperativaData): Promise<void> {
-  await db.tareaPlan.update({ where: { id }, data });
+/**
+ * Marca/desmarca un criterio (checklist). Al marcar fija `completadaAt`; al desmarcar lo
+ * limpia (sin borrar el comentario). Siempre registra fecha y autor de la última edición.
+ */
+export async function setCompletado(db: DbClient, id: string, completado: boolean, editadoPorUserId: string | null): Promise<void> {
+  const ahora = new Date();
+  await db.tareaPlan.update({
+    where: { id },
+    data: { completado, completadaAt: completado ? ahora : null, ultimaEdicionAt: ahora, editadoPorUserId },
+  });
 }
 
-export async function setAvance(db: DbClient, id: string, avance: number): Promise<void> {
-  await db.tareaPlan.update({ where: { id }, data: { avance } });
+/** Actualiza el comentario del criterio (no toca `completado`); registra fecha y autor. */
+export async function setComentario(db: DbClient, id: string, comentario: string | null, editadoPorUserId: string | null): Promise<void> {
+  await db.tareaPlan.update({ where: { id }, data: { comentario, ultimaEdicionAt: new Date(), editadoPorUserId } });
 }
 
 export async function softDeleteTarea(db: DbClient, id: string): Promise<void> {
   await db.tareaPlan.update({ where: { id }, data: { deletedAt: new Date() } });
 }
 
-export async function listTareasForProgreso(planInduccionId: string, db: DbClient): Promise<{ avance: number; peso: number }[]> {
-  return db.tareaPlan.findMany({ where: { planInduccionId, deletedAt: null }, select: { avance: true, peso: true } });
+/** Conteo de criterios (completados / total) de UNA inducción del plan. */
+export async function countCriteriosInduccion(planInduccionId: string, db: DbClient): Promise<{ completados: number; total: number }> {
+  const [total, completados] = await Promise.all([
+    db.tareaPlan.count({ where: { planInduccionId, deletedAt: null } }),
+    db.tareaPlan.count({ where: { planInduccionId, deletedAt: null, completado: true } }),
+  ]);
+  return { completados, total };
+}
+
+/** Conteo de criterios (completados / total) de TODO el plan (todas sus inducciones vivas). */
+export async function countCriteriosPlan(planId: string, db: DbClient): Promise<{ completados: number; total: number }> {
+  const base = { deletedAt: null, planInduccion: { deletedAt: null, planId } } as const;
+  const [total, completados] = await Promise.all([
+    db.tareaPlan.count({ where: base }),
+    db.tareaPlan.count({ where: { ...base, completado: true } }),
+  ]);
+  return { completados, total };
 }
 
 // --------- Lecturas para UI ---------
@@ -361,9 +367,6 @@ function matrizWhere(filtros: MatrizFiltros, restrict: Restrict | undefined, aho
   // Filtros sobre relaciones (vía AND para no colisionar la clave `inducciones`).
   const and: Prisma.PlanRecuperacionWhereInput[] = [];
   if (filtros.induccionId) and.push({ inducciones: { some: { deletedAt: null, induccionId: filtros.induccionId } } });
-  if (filtros.hastaProxima) {
-    and.push({ inducciones: { some: { deletedAt: null, tareas: { some: { deletedAt: null, avance: { lt: 100 }, proximaFecha: { lte: filtros.hastaProxima } } } } } });
-  }
   if (and.length) where.AND = and;
   return where;
 }
@@ -408,11 +411,8 @@ export async function listMatrizSeguimiento(
             id: true,
             code: true,
             progreso: true,
-            tareas: {
-              where: { deletedAt: null, avance: { lt: 100 }, proximaFecha: { not: null } },
-              select: { proximaFecha: true, proximaAccion: true },
-              orderBy: { proximaFecha: "asc" },
-            },
+            // Criterios para derivar el estado (completados / total).
+            tareas: { where: { deletedAt: null }, select: { completado: true } },
           },
         },
       },
@@ -420,7 +420,7 @@ export async function listMatrizSeguimiento(
     db.planRecuperacion.count({ where }),
   ]);
 
-  // Último reporte por inducción (en lote) para derivar el estado consciente del reporte.
+  // Último reporte por inducción (en lote): aporta la próxima acción/fecha del plan.
   const reportes = await latestReportesPorInducciones(rows.flatMap((p) => p.inducciones.map((i) => i.id)), db);
 
   const items: MatrizFila[] = rows.map((p) => {
@@ -429,16 +429,15 @@ export async function listMatrizSeguimiento(
     let proximaAccion: string | null = null;
     for (const ind of p.inducciones) {
       const progresoInd = Number(ind.progreso);
-      const rep = reportes.get(ind.id) ?? null;
-      const proximaTarea = ind.tareas[0]?.proximaFecha ?? null;
-      const proximaInd = rep?.proximaFecha ?? proximaTarea;
-      const estado = estadoInduccion({ progreso: progresoInd, reporte: rep?.min ?? null, proximaFecha: proximaInd, ahora: input.ahora });
+      const total = ind.tareas.length;
+      const completados = ind.tareas.filter((t) => t.completado).length;
+      const estado = estadoInduccion({ completados, total });
       celdas[ind.code] = { code: ind.code, planInduccionId: ind.id, progreso: progresoInd, estado };
-      for (const t of ind.tareas) {
-        if (t.proximaFecha && (proximaFecha === null || t.proximaFecha < proximaFecha)) {
-          proximaFecha = t.proximaFecha;
-          proximaAccion = t.proximaAccion;
-        }
+      // Próxima acción/fecha del plan = la más próxima de los reportes de sus inducciones.
+      const rep = reportes.get(ind.id) ?? null;
+      if (rep?.proximaFecha && (proximaFecha === null || rep.proximaFecha < proximaFecha)) {
+        proximaFecha = rep.proximaFecha;
+        proximaAccion = rep.min.proximaAccion;
       }
     }
     const progreso = Number(p.progreso);
@@ -466,7 +465,7 @@ export type MatrizResumen = {
   planesActivos: number;
   planesAtrasados: number;
   induccionesCompletadas: number;
-  tareasVencidas: number;
+  criteriosPendientes: number;
   progresoPromedio: number;
 };
 
@@ -474,14 +473,15 @@ export type MatrizResumen = {
 export async function matrizResumen(db: DbClient, ahora: Date, restrict?: Restrict): Promise<MatrizResumen> {
   const colegioWhere = { deletedAt: null, ...colegioAssignedWhere(restrict) };
   const activos = { in: ["ABIERTO", "EN_PROGRESO"] as EstadoPlan[] };
-  const [planesActivos, planesAtrasados, induccionesCompletadas, tareasVencidas, agg] = await Promise.all([
+  const planAccesible = { deletedAt: null, estado: activos, colegio: colegioWhere };
+  const [planesActivos, planesAtrasados, induccionesCompletadas, criteriosPendientes, agg] = await Promise.all([
     db.planRecuperacion.count({ where: { deletedAt: null, estado: activos, colegio: colegioWhere } }),
     db.planRecuperacion.count({ where: { deletedAt: null, estado: activos, fechaObjetivo: { lt: ahora }, progreso: { lt: 100 }, colegio: colegioWhere } }),
     db.planInduccion.count({ where: { deletedAt: null, progreso: { gte: 100 }, plan: { deletedAt: null, colegio: colegioWhere } } }),
-    db.tareaPlan.count({ where: { deletedAt: null, avance: { lt: 100 }, proximaFecha: { lt: ahora }, planInduccion: { deletedAt: null, plan: { deletedAt: null, colegio: colegioWhere } } } }),
+    db.tareaPlan.count({ where: { deletedAt: null, completado: false, planInduccion: { deletedAt: null, plan: planAccesible } } }),
     db.planRecuperacion.aggregate({ _avg: { progreso: true }, where: { deletedAt: null, estado: activos, colegio: colegioWhere } }),
   ]);
-  return { planesActivos, planesAtrasados, induccionesCompletadas, tareasVencidas, progresoPromedio: agg._avg.progreso ? Number(agg._avg.progreso) : 0 };
+  return { planesActivos, planesAtrasados, induccionesCompletadas, criteriosPendientes, progresoPromedio: agg._avg.progreso ? Number(agg._avg.progreso) : 0 };
 }
 
 /** Usuarios activos para los selectores de responsable. */
@@ -534,19 +534,11 @@ export async function getPlanById(id: string, db: DbClient = prisma, opts?: Rest
               descripcion: true,
               orden: true,
               peso: true,
-              estadoTareaId: true,
-              responsableUserId: true,
-              acuerdos: true,
-              proximaAccion: true,
-              proximaFecha: true,
-              avance: true,
-              observaciones: true,
-              estadoTarea: { select: { nombre: true } },
-              evidencias: {
-                where: { deletedAt: null },
-                orderBy: { createdAt: "desc" },
-                select: { id: true, nombre: true, tipoMime: true, tamanoBytes: true, tareaId: true, createdAt: true },
-              },
+              completado: true,
+              completadaAt: true,
+              comentario: true,
+              ultimaEdicionAt: true,
+              editadoPorUserId: true,
             },
           },
         },
@@ -574,16 +566,12 @@ export async function getPlanById(id: string, db: DbClient = prisma, opts?: Rest
         descripcion: t.descripcion,
         orden: t.orden,
         peso: t.peso,
-        estadoTareaId: t.estadoTareaId,
-        estadoTareaNombre: t.estadoTarea?.nombre ?? null,
-        responsableUserId: t.responsableUserId,
-        responsableNombre: null,
-        acuerdos: t.acuerdos,
-        proximaAccion: t.proximaAccion,
-        proximaFecha: t.proximaFecha,
-        avance: t.avance,
-        observaciones: t.observaciones,
-        evidencias: t.evidencias as EvidenciaItem[],
+        completado: t.completado,
+        completadaAt: t.completadaAt,
+        comentario: t.comentario,
+        ultimaEdicionAt: t.ultimaEdicionAt,
+        editadoPorUserId: t.editadoPorUserId,
+        editadoPorNombre: null,
       }),
     ),
   }));

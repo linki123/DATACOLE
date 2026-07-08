@@ -79,8 +79,9 @@ export async function recuperacionResumen(db: DbClient, scope: Alcance, ahora: D
   const conteo = (estados: string[]) => grupos.filter((g) => estados.includes(g.estado)).reduce((s, g) => s + g._count._all, 0);
   const avg = await db.planRecuperacion.aggregate({ where: { ...where, estado: { in: ["ABIERTO", "EN_PROGRESO"] } }, _avg: { progreso: true } });
   const atrasados = await db.planRecuperacion.count({ where: { ...where, estado: { in: ["ABIERTO", "EN_PROGRESO"] }, fechaObjetivo: { not: null, lt: ahora } } });
-  const tareasVencidas = await db.tareaPlan.count({
-    where: { deletedAt: null, avance: { lt: 100 }, proximaFecha: { not: null, lt: ahora }, planInduccion: { deletedAt: null, plan: { deletedAt: null, estado: { in: ["ABIERTO", "EN_PROGRESO"] }, ...scopeEntidad(scope) } } },
+  // Criterios (checklist) sin marcar en rutas activas.
+  const criteriosPendientes = await db.tareaPlan.count({
+    where: { deletedAt: null, completado: false, planInduccion: { deletedAt: null, plan: { deletedAt: null, estado: { in: ["ABIERTO", "EN_PROGRESO"] }, ...scopeEntidad(scope) } } },
   });
   return {
     activos: conteo(["ABIERTO", "EN_PROGRESO"]),
@@ -88,7 +89,7 @@ export async function recuperacionResumen(db: DbClient, scope: Alcance, ahora: D
     cancelados: conteo(["CANCELADO"]),
     progresoPromedio: avg._avg.progreso ? Math.round(Number(avg._avg.progreso) * 100) / 100 : 0,
     atrasados,
-    tareasVencidas,
+    criteriosPendientes,
   };
 }
 
@@ -104,53 +105,6 @@ export async function crmResumen(db: DbClient, scope: Alcance, ahora: Date, desd
     db.acuerdo.count({ where: { deletedAt: null, estado: { in: ["PENDIENTE", "EN_PROGRESO"] }, fechaLimite: { not: null, lt: ahora }, ...e } }),
   ]);
   return { reunionesProgramadas, reunionesRealizadasPeriodo, reunionesProximas, acuerdosPendientes, acuerdosVencidos };
-}
-
-// ---------- Tickets / SLA ----------
-export async function ticketsPorEstado(db: DbClient, scope: Alcance): Promise<Conteo[]> {
-  const grupos = await db.ticket.groupBy({ by: ["estado"], where: { deletedAt: null, ...scopeEntidad(scope) }, _count: { _all: true } });
-  return grupos.map((g) => ({ etiqueta: g.estado, total: g._count._all }));
-}
-export async function ticketsSinResponsable(db: DbClient, scope: Alcance): Promise<number> {
-  return db.ticket.count({ where: { deletedAt: null, estado: { in: ["ABIERTO", "ASIGNADO", "EN_PROGRESO"] }, asignadoUserId: null, ...scopeEntidad(scope) } });
-}
-export async function ticketsVencidos(db: DbClient, scope: Alcance, ahora: Date): Promise<number> {
-  return db.ticket.count({ where: { deletedAt: null, estado: { in: ["ABIERTO", "ASIGNADO", "EN_PROGRESO"] }, fechaResolucion: null, fechaLimite: { lt: ahora }, ...scopeEntidad(scope) } });
-}
-
-export type SlaAgregado = {
-  resTotal: number;
-  resCumplidos: number;
-  resAvgHoras: number | null;
-  prTotal: number;
-  prCumplidos: number;
-  prAvgHoras: number | null;
-};
-
-/** Métricas SLA agregadas en PostgreSQL (excluye cancelados; compara fechas persistidas). */
-export async function slaAgregado(db: PrismaClient, scope: Alcance, desde: Date | null, hasta: Date | null): Promise<SlaAgregado> {
-  const periodo = Prisma.sql`${desde ? Prisma.sql`AND "createdAt" >= ${desde}` : Prisma.empty} ${hasta ? Prisma.sql`AND "createdAt" <= ${hasta}` : Prisma.empty}`;
-  const rows = await db.$queryRaw<Array<{ res_total: bigint; res_cumplidos: bigint; res_avg: number | null; pr_total: bigint; pr_cumplidos: bigint; pr_avg: number | null }>>(Prisma.sql`
-    SELECT
-      COUNT(*) FILTER (WHERE "fechaResolucion" IS NOT NULL) AS res_total,
-      COUNT(*) FILTER (WHERE "fechaResolucion" IS NOT NULL AND "fechaResolucion" <= "fechaLimite") AS res_cumplidos,
-      AVG(EXTRACT(EPOCH FROM ("fechaResolucion" - "createdAt")) / 3600.0) FILTER (WHERE "fechaResolucion" IS NOT NULL) AS res_avg,
-      COUNT(*) FILTER (WHERE "fechaLimitePrimeraRespuesta" IS NOT NULL AND "fechaPrimeraRespuesta" IS NOT NULL) AS pr_total,
-      COUNT(*) FILTER (WHERE "fechaLimitePrimeraRespuesta" IS NOT NULL AND "fechaPrimeraRespuesta" IS NOT NULL AND "fechaPrimeraRespuesta" <= "fechaLimitePrimeraRespuesta") AS pr_cumplidos,
-      AVG(EXTRACT(EPOCH FROM ("fechaPrimeraRespuesta" - "createdAt")) / 3600.0) FILTER (WHERE "fechaPrimeraRespuesta" IS NOT NULL) AS pr_avg
-    FROM "Ticket"
-    WHERE "deletedAt" IS NULL AND estado <> 'CANCELADO' ${periodo} ${scopeSql(scope, Prisma.sql`"colegioId"`)}
-  `);
-  const r = rows[0];
-  const num = (v: number | null) => (v === null ? null : Math.round(Number(v) * 100) / 100);
-  return {
-    resTotal: Number(r.res_total),
-    resCumplidos: Number(r.res_cumplidos),
-    resAvgHoras: num(r.res_avg),
-    prTotal: Number(r.pr_total),
-    prCumplidos: Number(r.pr_cumplidos),
-    prAvgHoras: num(r.pr_avg),
-  };
 }
 
 // ---------- Resolución del alcance (aislamiento del asesor) ----------

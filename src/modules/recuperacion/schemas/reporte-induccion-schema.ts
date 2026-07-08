@@ -25,6 +25,8 @@ export const reporteInduccionSchema = z.object({
   proximaFecha: z.string().trim().min(1, "La próxima fecha es obligatoria.").max(20),
   observaciones: optText(2000),
   cerrar: z.coerce.boolean().optional(),
+  // Reunión de origen (trazabilidad reunión→reporte). Opcional.
+  reunionId: z.string().trim().min(1).optional(),
 });
 
 export type ReporteInduccionInput = z.infer<typeof reporteInduccionSchema>;

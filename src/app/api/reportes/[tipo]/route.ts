@@ -34,8 +34,6 @@ function parseFiltros(sp: URLSearchParams): DashboardFiltros {
     asesorProfileId: one("asesorProfileId"),
     ciudad: one("ciudad"),
     estadoColegioId: one("estadoColegioId"),
-    estadoTicket: one("estadoTicket"),
-    prioridadId: one("prioridadId"),
     nivelCode: one("nivelCode"),
   };
 }

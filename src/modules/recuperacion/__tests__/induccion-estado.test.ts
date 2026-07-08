@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { estadoInduccion, reporteMinimoValido, type ReporteMinimoCampos } from "@/modules/recuperacion/induccion-estado";
 
-const AHORA = new Date("2026-06-22T00:00:00Z");
-
 const reporteCompleto: ReporteMinimoCampos = {
   responsableUserId: "u1",
   registroHelpdesk: "HD-123",
@@ -34,29 +32,23 @@ describe("reporteMinimoValido (evidencia mínima)", () => {
   });
 });
 
-describe("estadoInduccion", () => {
-  it("PENDIENTE en 0% sin reporte", () => {
-    expect(estadoInduccion({ progreso: 0, reporte: null, proximaFecha: null, ahora: AHORA })).toBe("PENDIENTE");
+describe("estadoInduccion (derivado de criterios)", () => {
+  it("PENDIENTE con 0 criterios completados", () => {
+    expect(estadoInduccion({ completados: 0, total: 5 })).toBe("PENDIENTE");
   });
-  it("EN_PROGRESO con avance parcial", () => {
-    expect(estadoInduccion({ progreso: 40, reporte: null, proximaFecha: null, ahora: AHORA })).toBe("EN_PROGRESO");
+  it("PENDIENTE si la inducción no tiene criterios", () => {
+    expect(estadoInduccion({ completados: 0, total: 0 })).toBe("PENDIENTE");
   });
-  it("EN_PROGRESO si hay reporte aunque progreso 0", () => {
-    expect(estadoInduccion({ progreso: 0, reporte: reporteCompleto, proximaFecha: reporteCompleto.proximaFecha, ahora: AHORA })).toBe("EN_PROGRESO");
+  it("EN_PROGRESO con algunos criterios completados (no todos)", () => {
+    expect(estadoInduccion({ completados: 2, total: 5 })).toBe("EN_PROGRESO");
+    expect(estadoInduccion({ completados: 4, total: 5 })).toBe("EN_PROGRESO");
   });
-  it("COMPLETADA solo con 100% Y reporte mínimo válido", () => {
-    expect(estadoInduccion({ progreso: 100, reporte: reporteCompleto, proximaFecha: reporteCompleto.proximaFecha, ahora: AHORA })).toBe("COMPLETADA");
+  it("COMPLETADA solo cuando TODOS los criterios están completados", () => {
+    expect(estadoInduccion({ completados: 5, total: 5 })).toBe("COMPLETADA");
+    expect(estadoInduccion({ completados: 1, total: 1 })).toBe("COMPLETADA");
   });
-  it("100% SIN reporte mínimo NO completa (queda en proceso)", () => {
-    expect(estadoInduccion({ progreso: 100, reporte: null, proximaFecha: null, ahora: AHORA })).toBe("EN_PROGRESO");
-    expect(estadoInduccion({ progreso: 100, reporte: { ...reporteCompleto, capturaUrl: null, grabacionUrl: null }, proximaFecha: AHORA, ahora: AHORA })).toBe("EN_PROGRESO");
-  });
-  it("VENCIDA si la próxima fecha pasó y no está completada", () => {
-    const pasada = new Date("2026-01-01T00:00:00Z");
-    expect(estadoInduccion({ progreso: 50, reporte: null, proximaFecha: pasada, ahora: AHORA })).toBe("VENCIDA");
-  });
-  it("completada NO se marca vencida aunque la fecha haya pasado", () => {
-    const pasada = new Date("2026-01-01T00:00:00Z");
-    expect(estadoInduccion({ progreso: 100, reporte: { ...reporteCompleto, proximaFecha: pasada }, proximaFecha: pasada, ahora: AHORA })).toBe("COMPLETADA");
+  it("no depende del reporte ni de fechas (solo del conteo de criterios)", () => {
+    expect(estadoInduccion({ completados: 3, total: 3 })).toBe("COMPLETADA");
+    expect(estadoInduccion({ completados: 0, total: 3 })).toBe("PENDIENTE");
   });
 });

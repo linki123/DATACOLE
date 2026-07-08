@@ -10,9 +10,8 @@ function dashboardEnCero(global: boolean): DashboardData {
     alcanceGlobal: global,
     colegios: { activos: 0, asignados: 0, sinAsignar: 0, porEstado: [], porCiudad: [] },
     diagnostico: { distribucionNivelActual: [], sinDiagnostico: 0, borradores: 0, finalizadosPeriodo: 0 },
-    recuperacion: { activos: 0, cerrados: 0, cancelados: 0, progresoPromedio: 0, atrasados: 0, tareasVencidas: 0 },
+    recuperacion: { activos: 0, cerrados: 0, cancelados: 0, progresoPromedio: 0, atrasados: 0, criteriosPendientes: 0 },
     crm: { reunionesProgramadas: 0, reunionesRealizadasPeriodo: 0, reunionesProximas: 0, acuerdosPendientes: 0, acuerdosVencidos: 0, contactosPrincipalesFaltantes: 0 },
-    tickets: { porEstado: [], sinResponsable: 0, vencidos: 0, cumplimientoResolucion: { cumplidos: 0, total: 0 }, cumplimientoPrimeraRespuesta: { cumplidos: 0, total: 0 }, promedioResolucionHoras: null, promedioPrimeraRespuestaHoras: null },
   };
 }
 
@@ -58,7 +57,7 @@ export async function computeDashboard(scope: Alcance, filtros: DashboardFiltros
   const desde = filtros.desde ?? null;
   const hasta = filtros.hasta ?? null;
 
-  const [activos, asignadosYSin, porEstado, porCiudad, distribucionNivelActual, sinDiagnostico, borradores, finalizadosPeriodo, recuperacion, crm, contactosPrincipalesFaltantes, porEstadoTicket, sinResponsable, vencidos, sla] =
+  const [activos, asignadosYSin, porEstado, porCiudad, distribucionNivelActual, sinDiagnostico, borradores, finalizadosPeriodo, recuperacion, crm, contactosPrincipalesFaltantes] =
     await Promise.all([
       repo.colegiosActivos(prisma, scope),
       repo.colegiosAsignadosYSin(prisma, scope),
@@ -71,10 +70,6 @@ export async function computeDashboard(scope: Alcance, filtros: DashboardFiltros
       repo.recuperacionResumen(prisma, scope, ahora),
       repo.crmResumen(prisma, scope, ahora, desde, hasta),
       repo.contactosPrincipalesFaltantes(prisma, scope),
-      repo.ticketsPorEstado(prisma, scope),
-      repo.ticketsSinResponsable(prisma, scope),
-      repo.ticketsVencidos(prisma, scope, ahora),
-      repo.slaAgregado(prisma, scope, desde, hasta),
     ]);
 
   return {
@@ -83,15 +78,6 @@ export async function computeDashboard(scope: Alcance, filtros: DashboardFiltros
     diagnostico: { distribucionNivelActual, sinDiagnostico, borradores, finalizadosPeriodo },
     recuperacion,
     crm: { ...crm, contactosPrincipalesFaltantes },
-    tickets: {
-      porEstado: porEstadoTicket,
-      sinResponsable,
-      vencidos,
-      cumplimientoResolucion: { cumplidos: sla.resCumplidos, total: sla.resTotal },
-      cumplimientoPrimeraRespuesta: { cumplidos: sla.prCumplidos, total: sla.prTotal },
-      promedioResolucionHoras: sla.resAvgHoras,
-      promedioPrimeraRespuestaHoras: sla.prAvgHoras,
-    },
   };
 }
 

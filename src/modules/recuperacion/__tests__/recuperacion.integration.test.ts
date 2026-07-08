@@ -9,7 +9,8 @@ vi.mock("@/lib/permissions", () => ({
 import {
   agregarInduccionCore,
   asegurarPlanColegioEnTx,
-  cambiarAvanceCore,
+  cambiarComentarioCore,
+  cambiarCompletadoCore,
   cambiarEstadoCore,
   generarPlanEnTx,
   repararPlanesIncompletosCore,
@@ -162,17 +163,56 @@ suite("Recuperación — integración con PostgreSQL", () => {
     expect(r2.induccionesAgregadas).toBe(0);
   });
 
-  it("recalcula el progreso ponderado al cambiar el avance de una tarea", async () => {
+  it("recalcula el progreso (criterios completados/total) al marcar un criterio; desmarcar lo revierte", async () => {
     const colegioId = await createColegio("Colegio E");
+    const userId = await asignarAsesor(colegioId, "ases-e"); // autor real (FK de auditoría)
     const { id: planId } = await asegurarPlanColegioEnTx(prisma, { colegioId, actorUserId: null });
     const induccionId = await createInduccionConTareas();
     const { id: planInduccionId } = await agregarInduccionCore(prisma, { planId, induccionId, actorUserId: null });
     const tareas = await prisma.tareaPlan.findMany({ where: { planInduccionId, deletedAt: null }, orderBy: { orden: "asc" } });
     expect(tareas).toHaveLength(2);
 
-    await cambiarAvanceCore(prisma, { tareaId: tareas[0].id, avance: 100, actorUserId: null });
+    // Marcar 1 de 2 criterios → 50%; marcar NO completa automáticamente el otro.
+    await cambiarCompletadoCore(prisma, { tareaId: tareas[0].id, completado: true, actorUserId: userId });
+    const t0 = await prisma.tareaPlan.findUniqueOrThrow({ where: { id: tareas[0].id } });
+    expect(t0.completado).toBe(true);
+    expect(t0.completadaAt).not.toBeNull();
+    expect(t0.ultimaEdicionAt).not.toBeNull();
+    expect(t0.editadoPorUserId).toBe(userId); // autor desde la sesión
+    expect((await prisma.tareaPlan.findUniqueOrThrow({ where: { id: tareas[1].id } })).completado).toBe(false);
     expect(Number((await prisma.planInduccion.findUniqueOrThrow({ where: { id: planInduccionId } })).progreso)).toBe(50);
     expect(Number((await prisma.planRecuperacion.findUniqueOrThrow({ where: { id: planId } })).progreso)).toBe(50);
+
+    // Desmarcar → reabre el criterio (sin completadaAt) y baja el progreso.
+    await cambiarCompletadoCore(prisma, { tareaId: tareas[0].id, completado: false, actorUserId: userId });
+    const t0b = await prisma.tareaPlan.findUniqueOrThrow({ where: { id: tareas[0].id } });
+    expect(t0b.completado).toBe(false);
+    expect(t0b.completadaAt).toBeNull();
+    expect(Number((await prisma.planInduccion.findUniqueOrThrow({ where: { id: planInduccionId } })).progreso)).toBe(0);
+  });
+
+  it("el comentario de un criterio: se guarda con fecha+autor y NO se borra al desmarcar", async () => {
+    const colegioId = await createColegio("Comentarios");
+    const jefeId = await asignarAsesor(colegioId, "jefe-com"); // autor real (FK de auditoría)
+    const { id: planId } = await asegurarPlanColegioEnTx(prisma, { colegioId, actorUserId: null });
+    const induccionId = await createInduccionConTareas();
+    const { id: planInduccionId } = await agregarInduccionCore(prisma, { planId, induccionId, actorUserId: null });
+    const [tarea] = await prisma.tareaPlan.findMany({ where: { planInduccionId, deletedAt: null }, orderBy: { orden: "asc" } });
+
+    // Editar comentario → registra fecha y autor; no toca `completado`.
+    await cambiarComentarioCore(prisma, { tareaId: tarea.id, comentario: "Datos actualizados", actorUserId: jefeId });
+    const c1 = await prisma.tareaPlan.findUniqueOrThrow({ where: { id: tarea.id } });
+    expect(c1.comentario).toBe("Datos actualizados");
+    expect(c1.editadoPorUserId).toBe(jefeId);
+    expect(c1.ultimaEdicionAt).not.toBeNull();
+    expect(c1.completado).toBe(false);
+
+    // Marcar y luego DESMARCAR: el comentario se conserva.
+    await cambiarCompletadoCore(prisma, { tareaId: tarea.id, completado: true, actorUserId: jefeId });
+    await cambiarCompletadoCore(prisma, { tareaId: tarea.id, completado: false, actorUserId: jefeId });
+    const c2 = await prisma.tareaPlan.findUniqueOrThrow({ where: { id: tarea.id } });
+    expect(c2.completado).toBe(false);
+    expect(c2.comentario).toBe("Datos actualizados");
   });
 
   it("solo permite cerrar el plan cuando TODAS las inducciones están completas (100% + reporte mínimo)", async () => {
@@ -186,7 +226,7 @@ suite("Recuperación — integración con PostgreSQL", () => {
     // Incompleto → no cierra.
     await expect(cambiarEstadoCore(prisma, { planId, estado: "CERRADO", actorUserId: null })).rejects.toThrow();
 
-    for (const t of tareas) await cambiarAvanceCore(prisma, { tareaId: t.id, avance: 100, actorUserId: null });
+    for (const t of tareas) await cambiarCompletadoCore(prisma, { tareaId: t.id, completado: true, actorUserId: null });
     await registrarReporteCore(prisma, { planInduccionId: piId, registroHelpdesk: "HD", capturaUrl: "https://x/c.png", acuerdosCierre: "ok", proximaAccion: "fin", proximaFecha: "2026-07-01", cerrar: true, creadoPorUserId: userId });
     await cambiarEstadoCore(prisma, { planId, estado: "CERRADO", actorUserId: null });
     const cerrado = await prisma.planRecuperacion.findUniqueOrThrow({ where: { id: planId } });

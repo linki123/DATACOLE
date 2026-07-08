@@ -30,36 +30,6 @@ export async function detectarCondiciones(db: DbClient, ahora: Date, reglas: Reg
     out.push({ tipo, entidadTipo, entidadId, colegioId, fechaRelevante, severidad: sev(tipo), titulo, descripcion, responsableUserId, metadata, dedupeKey: construirDedupeKey(tipo, entidadId, fechaRelevante) });
   };
 
-  // ---- Tickets operativos ----
-  const tieneTicketAlerta =
-    activa("TICKET_SIN_RESPONSABLE") || activa("TICKET_PRIMERA_RESPUESTA_PROXIMA") || activa("TICKET_PRIMERA_RESPUESTA_VENCIDA") || activa("TICKET_RESOLUCION_PROXIMA") || activa("TICKET_RESOLUCION_VENCIDA");
-  if (tieneTicketAlerta) {
-    const tickets = await db.ticket.findMany({
-      where: { deletedAt: null, estado: { in: ["ABIERTO", "ASIGNADO", "EN_PROGRESO"] } },
-      select: { id: true, asunto: true, colegioId: true, asignadoUserId: true, fechaLimite: true, fechaLimitePrimeraRespuesta: true, fechaPrimeraRespuesta: true },
-    });
-    const finPR = ventanaFin("TICKET_PRIMERA_RESPUESTA_PROXIMA");
-    const finRes = ventanaFin("TICKET_RESOLUCION_PROXIMA");
-    for (const t of tickets) {
-      const desc = `Ticket: ${t.asunto}`;
-      if (activa("TICKET_SIN_RESPONSABLE") && !t.asignadoUserId) {
-        push("TICKET_SIN_RESPONSABLE", "TICKET", t.id, t.colegioId, null, "Ticket sin responsable", desc, null);
-      }
-      if (!t.fechaPrimeraRespuesta && t.fechaLimitePrimeraRespuesta) {
-        if (activa("TICKET_PRIMERA_RESPUESTA_VENCIDA") && t.fechaLimitePrimeraRespuesta < ahora) {
-          push("TICKET_PRIMERA_RESPUESTA_VENCIDA", "TICKET", t.id, t.colegioId, t.fechaLimitePrimeraRespuesta, "1.ª respuesta vencida", desc, t.asignadoUserId);
-        } else if (activa("TICKET_PRIMERA_RESPUESTA_PROXIMA") && t.fechaLimitePrimeraRespuesta >= ahora && t.fechaLimitePrimeraRespuesta <= finPR) {
-          push("TICKET_PRIMERA_RESPUESTA_PROXIMA", "TICKET", t.id, t.colegioId, t.fechaLimitePrimeraRespuesta, "1.ª respuesta por vencer", desc, t.asignadoUserId);
-        }
-      }
-      if (activa("TICKET_RESOLUCION_VENCIDA") && t.fechaLimite < ahora) {
-        push("TICKET_RESOLUCION_VENCIDA", "TICKET", t.id, t.colegioId, t.fechaLimite, "Resolución vencida", desc, t.asignadoUserId);
-      } else if (activa("TICKET_RESOLUCION_PROXIMA") && t.fechaLimite >= ahora && t.fechaLimite <= finRes) {
-        push("TICKET_RESOLUCION_PROXIMA", "TICKET", t.id, t.colegioId, t.fechaLimite, "Resolución por vencer", desc, t.asignadoUserId);
-      }
-    }
-  }
-
   // ---- Reuniones ----
   if (activa("REUNION_PROXIMA") || activa("SEGUIMIENTO_VENCIDO")) {
     const reuniones = await db.reunion.findMany({
@@ -95,24 +65,8 @@ export async function detectarCondiciones(db: DbClient, ahora: Date, reglas: Reg
     }
   }
 
-  // ---- Tareas de recuperación ----
-  if (activa("TAREA_PROXIMA") || activa("TAREA_VENCIDA")) {
-    const tareas = await db.tareaPlan.findMany({
-      where: { deletedAt: null, avance: { lt: 100 }, proximaFecha: { not: null }, planInduccion: { deletedAt: null, plan: { deletedAt: null, estado: { in: ["ABIERTO", "EN_PROGRESO"] } } } },
-      select: { id: true, titulo: true, proximaFecha: true, responsableUserId: true, planInduccion: { select: { planId: true, plan: { select: { colegioId: true } } } } },
-    });
-    const finTarea = ventanaFin("TAREA_PROXIMA");
-    for (const t of tareas) {
-      const pf = t.proximaFecha as Date;
-      const colegioId = t.planInduccion.plan.colegioId;
-      const meta = { planId: t.planInduccion.planId };
-      if (activa("TAREA_VENCIDA") && pf < ahora) {
-        push("TAREA_VENCIDA", "TAREA", t.id, colegioId, pf, "Tarea vencida", `Tarea: ${t.titulo}`, t.responsableUserId, meta);
-      } else if (activa("TAREA_PROXIMA") && pf >= ahora && pf <= finTarea) {
-        push("TAREA_PROXIMA", "TAREA", t.id, colegioId, pf, "Tarea por vencer", `Tarea: ${t.titulo}`, t.responsableUserId, meta);
-      }
-    }
-  }
+  // Los criterios de inducción son una checklist sin fechas: no generan alertas por
+  // criterio. El atraso de la ruta se cubre con PLAN_ATRASADO (fecha objetivo del plan).
 
   // ---- Planes atrasados ----
   if (activa("PLAN_ATRASADO")) {
@@ -121,7 +75,35 @@ export async function detectarCondiciones(db: DbClient, ahora: Date, reglas: Reg
       select: { id: true, colegioId: true, responsableUserId: true, fechaObjetivo: true },
     });
     for (const p of planes) {
-      push("PLAN_ATRASADO", "PLAN", p.id, p.colegioId, p.fechaObjetivo, "Plan de recuperación atrasado", "El plan superó su fecha objetivo.", p.responsableUserId);
+      push("PLAN_ATRASADO", "PLAN", p.id, p.colegioId, p.fechaObjetivo, "Ruta de inducciones atrasada", "La ruta superó su fecha objetivo.", p.responsableUserId);
+    }
+  }
+
+  // ---- Uso de módulos (M20): bajo uso / reducción sobre el ÚLTIMO periodo por colegio+módulo ----
+  if (activa("USO_BAJO") || activa("USO_REDUCCION")) {
+    const cfg = await db.configuracionUsoModulo.findUnique({ where: { code: "DEFAULT" } });
+    const umbralBajo = cfg?.umbralBajoUso ?? 10;
+    const umbralRed = cfg?.variacionReduccion ?? 10;
+    const rows = await db.usoModuloPeriodo.findMany({ where: { deletedAt: null }, select: { id: true, colegioId: true, moduloId: true, moduloNombre: true, anio: true, mes: true, cantidadUso: true } });
+    const porClave = new Map<string, typeof rows>();
+    for (const r of rows) {
+      const k = `${r.colegioId}:${r.moduloId}`;
+      (porClave.get(k) ?? porClave.set(k, []).get(k)!).push(r);
+    }
+    for (const arr of porClave.values()) {
+      arr.sort((a, b) => b.anio - a.anio || b.mes - a.mes);
+      const latest = arr[0];
+      const prev = arr[1];
+      const periodo = `${latest.anio}-${String(latest.mes).padStart(2, "0")}`;
+      if (activa("USO_BAJO") && latest.cantidadUso < umbralBajo) {
+        push("USO_BAJO", "USO_MODULO", latest.id, latest.colegioId, null, "Bajo uso de módulo", `${latest.moduloNombre} (${periodo}): ${latest.cantidadUso} ops < umbral ${umbralBajo}`, null);
+      }
+      if (activa("USO_REDUCCION") && prev && prev.cantidadUso > 0) {
+        const variacion = ((latest.cantidadUso - prev.cantidadUso) / prev.cantidadUso) * 100;
+        if (variacion <= -umbralRed) {
+          push("USO_REDUCCION", "USO_MODULO", latest.id, latest.colegioId, null, "Reducción de uso de módulo", `${latest.moduloNombre} (${periodo}): ${prev.cantidadUso} → ${latest.cantidadUso} ops`, null);
+        }
+      }
     }
   }
 

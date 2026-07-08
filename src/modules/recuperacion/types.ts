@@ -10,22 +10,19 @@ export type EvidenciaItem = {
   createdAt: Date;
 };
 
+/** Criterio (checklist) de una inducción: completado + comentario + trazabilidad de edición. */
 export type TareaItem = {
   id: string;
   titulo: string;
   descripcion: string | null;
   orden: number;
   peso: number;
-  estadoTareaId: string | null;
-  estadoTareaNombre: string | null;
-  responsableUserId: string | null;
-  responsableNombre: string | null;
-  acuerdos: string | null;
-  proximaAccion: string | null;
-  proximaFecha: Date | null;
-  avance: number;
-  observaciones: string | null;
-  evidencias: EvidenciaItem[];
+  completado: boolean;
+  completadaAt: Date | null;
+  comentario: string | null;
+  ultimaEdicionAt: Date | null;
+  editadoPorUserId: string | null;
+  editadoPorNombre: string | null;
 };
 
 export type InduccionInstanciaItem = {
@@ -96,7 +93,6 @@ export type PlanResumen = {
   completadas: number;
   enProceso: number;
   pendientes: number;
-  vencidas: number;
 };
 
 export type MatrizFila = {
@@ -128,7 +124,6 @@ export type MatrizFiltros = {
   avance?: AvanceFiltro;
   induccionId?: string;
   atrasados?: boolean;
-  hastaProxima?: Date;
 };
 
 export type MatrizSortField = "colegio" | "progreso";

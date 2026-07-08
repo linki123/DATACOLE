@@ -54,20 +54,38 @@ const PERMISSIONS: PermissionSeed[] = [
   { code: "reuniones.gestionar", description: "Crear y gestionar reuniones y participantes" },
   { code: "acuerdos.ver", description: "Ver acuerdos" },
   { code: "acuerdos.gestionar", description: "Crear y gestionar acuerdos" },
-  // Fase 7 — Tickets / SLA
-  { code: "tickets.ver", description: "Ver tickets" },
-  { code: "tickets.crear", description: "Crear tickets" },
-  { code: "tickets.gestionar", description: "Operación de tickets: tomar (autoasignación), iniciar, comentar, resolver y adjuntar" },
-  { code: "tickets.asignar", description: "Asignar, reasignar y retirar el responsable de un ticket (jefatura)" },
-  { code: "tickets.cerrar", description: "Cerrar, cancelar y reabrir tickets (jefatura)" },
   // Fase 8 — Alertas / notificaciones
   { code: "notificaciones.ver", description: "Ver y gestionar las propias notificaciones" },
   { code: "notificaciones.gestionar", description: "Administración global de notificaciones" },
   // Fase 9 — Dashboard
   { code: "dashboard.ver", description: "Ver el dashboard dentro del alcance permitido" },
   { code: "dashboard.global", description: "Ver indicadores con alcance global" },
+  { code: "dashboard.ejecutivo.ver", description: "Ver el dashboard ejecutivo global (jefatura)" },
   // Fase 10 — Reportes
   { code: "reportes.exportar", description: "Generar y descargar reportes (PDF/XLSX) dentro del alcance permitido" },
+  // Metas y reportes de cumplimiento
+  { code: "metas.ver", description: "Ver metas y resultados dentro del alcance permitido" },
+  { code: "metas.ver_global", description: "Ver metas y comparativos de todos los asesores" },
+  { code: "metas.configurar", description: "Configurar metas (objetivos, rangos, periodicidad, alcance)" },
+  { code: "metas.cerrar_periodo", description: "Consolidar/cerrar periodos de metas (snapshots)" },
+  // Entregables (M18)
+  { code: "entregables.ver", description: "Ver entregables (videos, manuales, guías)" },
+  { code: "entregables.gestionar", description: "Crear, actualizar y eliminar entregables propios" },
+  // M20 — Uso de módulos
+  { code: "uso_modulos.ver", description: "Ver uso de módulos" },
+  { code: "uso_modulos.registrar", description: "Registrar/actualizar uso de módulos" },
+  { code: "uso_modulos.importar", description: "Importar uso de módulos (Excel/CSV)" },
+  { code: "uso_modulos.configurar", description: "Configurar umbrales de uso de módulos" },
+  { code: "uso_modulos.ver_global", description: "Ver uso de módulos de toda la cartera" },
+  // Evolución automática del diagnóstico
+  { code: "diagnosticos.ajustar", description: "Ajustar manualmente notas vigentes del diagnóstico (jefatura)" },
+  { code: "diagnosticos.evolucion.configurar", description: "Configurar vínculos criterio↔inducción y reglas de evolución" },
+  // Calendario operativo / agenda
+  { code: "agenda.ver", description: "Ver el calendario propio (agenda operativa)" },
+  { code: "agenda.ver_equipo", description: "Ver y superponer calendarios de varios asesores (jefatura)" },
+  { code: "actividades.gestionar", description: "Crear, editar, reprogramar y cancelar actividades/pendientes del calendario" },
+  { code: "actividades.asignar", description: "Asignar actividades del calendario a otros asesores (jefatura)" },
+  { code: "cumplimiento.configurar", description: "Configurar el umbral diario de cumplimiento (reuniones realizadas)" },
 ];
 
 const ALL = "ALL" as const;
@@ -111,8 +129,17 @@ const ROLES: RoleSeed[] = [
       "notificaciones.ver",
       "dashboard.ver",
       "dashboard.global",
+      "dashboard.ejecutivo.ver",
       // Fase 10: exporta reportes (alcance global).
       "reportes.exportar",
+      // Metas: ve comparativos globales (lectura).
+      "metas.ver",
+      "metas.ver_global",
+      // M20 Uso de módulos: lectura global.
+      "uso_modulos.ver",
+      "uso_modulos.ver_global",
+      // Calendario: ve su propio calendario (reuniones de las que es responsable).
+      "agenda.ver",
     ],
   },
   {
@@ -136,16 +163,23 @@ const ROLES: RoleSeed[] = [
       "reuniones.gestionar",
       "acuerdos.ver",
       "acuerdos.gestionar",
-      // Matriz: crear tickets de acuerdos y operarlos (tomar/iniciar/comentar/resolver).
-      // NO incluye tickets.asignar (asignar a otros) ni tickets.cerrar (cierre/reapertura/cancelación): son de jefatura.
-      "tickets.ver",
-      "tickets.crear",
-      "tickets.gestionar",
       // Fase 8/9: recibe notificaciones; dashboard limitado a SUS colegios (sin alcance global).
       "notificaciones.ver",
       "dashboard.ver",
       // Fase 10: exporta reportes acotados a SUS colegios.
       "reportes.exportar",
+      // Metas: ve sus propias metas y resultados (no global, no configura).
+      "metas.ver",
+      // Entregables: registra y mantiene los suyos.
+      "entregables.ver",
+      "entregables.gestionar",
+      // M20 Uso de módulos: ve y registra el de SUS colegios.
+      "uso_modulos.ver",
+      "uso_modulos.registrar",
+      // Calendario: ve su propio calendario y gestiona sus actividades/pendientes
+      // (asignados solo a sí mismo; sin ver_equipo ni asignar a otros).
+      "agenda.ver",
+      "actividades.gestionar",
     ],
   },
 ];
@@ -162,36 +196,24 @@ const MODALIDADES_REUNION = [
   { code: "PRESENCIAL", nombre: "Reunión presencial", requiereUbicacion: true, orden: 5 },
 ];
 
-// --- Catálogos de tickets (Fase 7) ---
-// Prioridades y categorías mínimas (se desprenden del requisito: los tickets exigen
-// categoría/prioridad). Política SLA general de 24h (definida en los requisitos).
+// --- Catálogo de prioridades (usado por los acuerdos de las reuniones) ---
 const PRIORIDADES = [
   { code: "ALTA", nombre: "Alta", nivel: 3, orden: 1 },
   { code: "MEDIA", nombre: "Media", nivel: 2, orden: 2 },
   { code: "BAJA", nombre: "Baja", nivel: 1, orden: 3 },
 ];
-const CATEGORIAS_TICKET = [
-  { code: "ACUERDO", nombre: "Acuerdo", orden: 1 },
-  { code: "SOPORTE", nombre: "Soporte", orden: 2 },
-];
-// Política general (sin categoría/prioridad específicas) = aplica por defecto. 24h, "por vencer" 4h.
-const SLA_POLICIES = [{ code: "DEFAULT_24H", nombre: "SLA general 24 horas", resolucionHoras: 24, proximoAVencerHoras: 4, orden: 100 }];
 
 // --- Reglas de alerta (Fase 8) ---
 // Una por tipo (códigos estables). `update: {}` para no sobreescribir ajustes de la UI.
 const REGLAS_ALERTA = [
-  { tipo: "TICKET_PRIMERA_RESPUESTA_PROXIMA", anticipacionHoras: 4, severidad: "ADVERTENCIA", orden: 1 },
-  { tipo: "TICKET_PRIMERA_RESPUESTA_VENCIDA", anticipacionHoras: null, severidad: "CRITICA", orden: 2 },
-  { tipo: "TICKET_RESOLUCION_PROXIMA", anticipacionHoras: 4, severidad: "ADVERTENCIA", orden: 3 },
-  { tipo: "TICKET_RESOLUCION_VENCIDA", anticipacionHoras: null, severidad: "CRITICA", orden: 4 },
-  { tipo: "TICKET_SIN_RESPONSABLE", anticipacionHoras: null, severidad: "ADVERTENCIA", orden: 5 },
   { tipo: "REUNION_PROXIMA", anticipacionHoras: 48, severidad: "INFO", orden: 6 },
   { tipo: "SEGUIMIENTO_VENCIDO", anticipacionHoras: null, severidad: "ADVERTENCIA", orden: 7 },
   { tipo: "ACUERDO_PROXIMO", anticipacionHoras: 24, severidad: "ADVERTENCIA", orden: 8 },
   { tipo: "ACUERDO_VENCIDO", anticipacionHoras: null, severidad: "CRITICA", orden: 9 },
-  { tipo: "TAREA_PROXIMA", anticipacionHoras: 48, severidad: "INFO", orden: 10 },
-  { tipo: "TAREA_VENCIDA", anticipacionHoras: null, severidad: "ADVERTENCIA", orden: 11 },
   { tipo: "PLAN_ATRASADO", anticipacionHoras: null, severidad: "ADVERTENCIA", orden: 12 },
+  // M20 Uso de módulos
+  { tipo: "USO_BAJO", anticipacionHoras: null, severidad: "ADVERTENCIA", orden: 20 },
+  { tipo: "USO_REDUCCION", anticipacionHoras: null, severidad: "ADVERTENCIA", orden: 21 },
 ] as const;
 
 // --- Catálogos de diagnóstico (Fase 4) ---
@@ -227,6 +249,31 @@ const ESTADOS_TAREA = [
   { code: "PENDIENTE", nombre: "Pendiente", orden: 1 },
   { code: "EN_PROGRESO", nombre: "En progreso", orden: 2 },
   { code: "COMPLETADA", nombre: "Completada", orden: 3 },
+];
+
+// Metas iniciales (alcance rol ASESOR). `metricaCode` referencia el registro cerrado
+// del módulo de metas. Idempotentes: el seed NO sobrescribe ajustes hechos desde la UI.
+type MetaSeed = {
+  code: string;
+  nombre: string;
+  periodicidad: "DIARIA" | "SEMANAL" | "MENSUAL";
+  tipoMedicion: "CANTIDAD" | "RANGO" | "PORCENTAJE" | "CUMPLIMIENTO_BOOLEANO" | "ENTREGABLE" | "INDICADOR";
+  unidad: string;
+  metricaCode: string;
+  valorMinimo?: number;
+  valorObjetivo?: number;
+  valorMaximo?: number;
+  orden: number;
+};
+const METAS: MetaSeed[] = [
+  // Metas diarias oficiales (las únicas obligatorias del día).
+  { code: "REUNIONES_AGENDADAS", nombre: "Reuniones agendadas", periodicidad: "DIARIA", tipoMedicion: "CANTIDAD", unidad: "reuniones", metricaCode: "REUNIONES_AGENDADAS", valorObjetivo: 4, orden: 1 },
+  { code: "REVISIONES_COLEGIOS_DIARIO", nombre: "Revisiones a colegios", periodicidad: "DIARIA", tipoMedicion: "CANTIDAD", unidad: "colegios", metricaCode: "REVISIONES_COLEGIOS_DIARIO", valorObjetivo: 15, orden: 2 },
+  { code: "CUENTAS_ASESORADAS", nombre: "Cuentas asesoradas", periodicidad: "SEMANAL", tipoMedicion: "CANTIDAD", unidad: "colegios", metricaCode: "CUENTAS_ASESORADAS", valorObjetivo: 20, orden: 10 },
+  { code: "VIDEOS_ENTREGADOS", nombre: "Videos tutoriales", periodicidad: "SEMANAL", tipoMedicion: "ENTREGABLE", unidad: "videos", metricaCode: "VIDEOS_ENTREGADOS", valorObjetivo: 2, orden: 11 },
+  { code: "MANUALES_ENTREGADOS", nombre: "Manuales / guías", periodicidad: "SEMANAL", tipoMedicion: "ENTREGABLE", unidad: "manuales", metricaCode: "MANUALES_ENTREGADOS", valorObjetivo: 3, orden: 12 },
+  { code: "CUENTAS_SIN_CONTACTO", nombre: "Cuentas sin contacto", periodicidad: "SEMANAL", tipoMedicion: "INDICADOR", unidad: "colegios", metricaCode: "CUENTAS_SIN_CONTACTO", orden: 13 },
+  { code: "CUENTAS_CRITICAS", nombre: "Cuentas críticas", periodicidad: "MENSUAL", tipoMedicion: "INDICADOR", unidad: "colegios", metricaCode: "CUENTAS_CRITICAS", orden: 20 },
 ];
 
 async function main() {
@@ -312,16 +359,6 @@ async function main() {
   for (const p of PRIORIDADES) {
     await prisma.prioridad.upsert({ where: { code: p.code }, update: {}, create: p });
   }
-  for (const c of CATEGORIAS_TICKET) {
-    await prisma.categoriaTicket.upsert({ where: { code: c.code }, update: {}, create: c });
-  }
-  for (const s of SLA_POLICIES) {
-    await prisma.slaPolicy.upsert({
-      where: { code: s.code },
-      update: {},
-      create: { code: s.code, nombre: s.nombre, resolucionHoras: s.resolucionHoras, proximoAVencerHoras: s.proximoAVencerHoras, orden: s.orden },
-    });
-  }
 
   for (const r of REGLAS_ALERTA) {
     await prisma.reglaAlerta.upsert({
@@ -338,10 +375,39 @@ async function main() {
     create: { code: "ASESOR_CARGA_DEFAULT", umbralProximoPorcentaje: 90 },
   });
 
+  // M20 — configuración de uso de módulos (idempotente; no sobrescribe ajustes de la UI).
+  await prisma.configuracionUsoModulo.upsert({ where: { code: "DEFAULT" }, update: {}, create: { code: "DEFAULT" } });
+
+  // Calendario — umbral diario de cumplimiento (inicia en 4; editable desde la UI, no se sobrescribe).
+  await prisma.configuracionCumplimiento.upsert({ where: { code: "DEFAULT" }, update: {}, create: { code: "DEFAULT", umbralDiario: 4 } });
+
+  // Metas iniciales (idempotentes; `update: {}` para no sobrescribir ajustes de la UI).
+  for (const m of METAS) {
+    await prisma.meta.upsert({
+      where: { code: m.code },
+      update: {},
+      create: {
+        code: m.code,
+        nombre: m.nombre,
+        periodicidad: m.periodicidad,
+        tipoMedicion: m.tipoMedicion,
+        unidad: m.unidad,
+        metricaCode: m.metricaCode,
+        valorMinimo: m.valorMinimo ?? null,
+        valorObjetivo: m.valorObjetivo ?? null,
+        valorMaximo: m.valorMaximo ?? null,
+        alcance: "ROL",
+        rolCode: "ASESOR",
+        orden: m.orden,
+        activa: true,
+      },
+    });
+  }
+
   console.log(
     `Seed completado: ${PERMISSIONS.length} permisos, ${ROLES.length} roles, ${ESTADOS_COLEGIO.length} estados de colegio, ` +
       `${CALIFICACIONES.length} calificaciones, ${MODULOS_DIAGNOSTICO.length} módulos, ${RANGOS_SALUD.length} rangos, ${ESTADOS_TAREA.length} estados de tarea, ` +
-      `${MODALIDADES_REUNION.length} modalidades, ${PRIORIDADES.length} prioridades, ${CATEGORIAS_TICKET.length} categorías, ${SLA_POLICIES.length} política(s) SLA, ${REGLAS_ALERTA.length} reglas de alerta.`,
+      `${MODALIDADES_REUNION.length} modalidades, ${PRIORIDADES.length} prioridades, ${REGLAS_ALERTA.length} reglas de alerta, ${METAS.length} metas.`,
   );
 }
 

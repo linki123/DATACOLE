@@ -14,7 +14,7 @@ suite("Matriz de recuperación (repositorio)", () => {
   }
   async function plan(
     colegioId: string,
-    opts: { estado?: EstadoPlan; progreso?: number; fechaObjetivo?: Date | null; inducciones?: { code: string; progreso: number; tareas?: { avance: number; proximaFecha?: Date }[] }[] },
+    opts: { estado?: EstadoPlan; progreso?: number; fechaObjetivo?: Date | null; inducciones?: { code: string; progreso: number; criterios?: boolean[] }[] },
   ): Promise<string> {
     const diag = await prisma.diagnostico.create({
       data: { colegioId, estado: "FINALIZADO", escalaSnapshot: [], valorMaximoEscala: 4, nivelCode: "REGULAR", nivelNombre: "Regular", porcentaje: 60, finalizadoAt: new Date() },
@@ -25,8 +25,8 @@ suite("Matriz de recuperación (repositorio)", () => {
     });
     for (const ind of opts.inducciones ?? []) {
       const pi = await prisma.planInduccion.create({ data: { planId: p.id, code: ind.code, nombre: ind.code, progreso: ind.progreso } });
-      for (const t of ind.tareas ?? []) {
-        await prisma.tareaPlan.create({ data: { planInduccionId: pi.id, titulo: "t", avance: t.avance, proximaFecha: t.proximaFecha ?? null } });
+      for (const completado of ind.criterios ?? []) {
+        await prisma.tareaPlan.create({ data: { planInduccionId: pi.id, titulo: "t", completado } });
       }
     }
     return p.id;
@@ -39,15 +39,15 @@ suite("Matriz de recuperación (repositorio)", () => {
     await disconnectTestPrisma();
   });
 
-  it("reutiliza el progreso persistido y deriva el estado por inducción (consciente del reporte)", async () => {
+  it("reutiliza el progreso persistido y deriva el estado por inducción desde los criterios", async () => {
     const c1 = await colegio("C1");
     await plan(c1, {
       estado: "EN_PROGRESO",
       progreso: 50,
       inducciones: [
-        { code: "FINANZAS", progreso: 100 }, // 100% pero SIN reporte mínimo → no completada
-        { code: "AULA", progreso: 40, tareas: [{ avance: 40, proximaFecha: new Date("2020-01-01T00:00:00Z") }] }, // vencida
-        { code: "WEB", progreso: 0 },
+        { code: "FINANZAS", progreso: 100, criterios: [true, true] }, // todos completados → COMPLETADA
+        { code: "AULA", progreso: 50, criterios: [true, false] }, // algunos → EN_PROGRESO
+        { code: "WEB", progreso: 0, criterios: [false, false] }, // ninguno → PENDIENTE
       ],
     });
 
@@ -55,9 +55,8 @@ suite("Matriz de recuperación (repositorio)", () => {
     expect(items).toHaveLength(1);
     const fila = items[0];
     expect(fila.progreso).toBe(50);
-    // 100% sin reporte mínimo → EN_PROGRESO (no se completa solo por avance).
-    expect(fila.celdas["FINANZAS"].estado).toBe("EN_PROGRESO");
-    expect(fila.celdas["AULA"].estado).toBe("VENCIDA");
+    expect(fila.celdas["FINANZAS"].estado).toBe("COMPLETADA");
+    expect(fila.celdas["AULA"].estado).toBe("EN_PROGRESO");
     expect(fila.celdas["WEB"].estado).toBe("PENDIENTE");
     // Inducción no presente en el plan → celda ausente ("No agregada" en la UI).
     expect(fila.celdas["NOTIFICACIONES"]).toBeUndefined();

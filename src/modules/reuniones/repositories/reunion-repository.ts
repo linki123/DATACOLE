@@ -40,17 +40,187 @@ export async function update(db: DbClient, id: string, data: ReunionWriteData): 
   await db.reunion.update({ where: { id }, data });
 }
 
-export async function setRealizada(db: DbClient, id: string, resultado: string, proximaFecha: Date | null): Promise<number> {
+export async function setRealizada(
+  db: DbClient,
+  id: string,
+  resultado: string,
+  proximaFecha: Date | null,
+  realizadaAt?: Date,
+): Promise<number> {
   const r = await db.reunion.updateMany({
-    where: { id, estado: "PROGRAMADA", deletedAt: null },
-    data: { estado: "REALIZADA", resultado, proximaFecha },
+    where: { id, estado: { in: ["PROGRAMADA", "CONFIRMADA", "REPROGRAMADA"] }, deletedAt: null },
+    data: { estado: "REALIZADA", resultado, proximaFecha, realizadaAt: realizadaAt ?? new Date() },
   });
   return r.count;
 }
 
-export async function setCancelada(db: DbClient, id: string): Promise<number> {
-  const r = await db.reunion.updateMany({ where: { id, estado: "PROGRAMADA", deletedAt: null }, data: { estado: "CANCELADA" } });
+/** Actualiza el bloque horario (inicio + fin) — para mover/redimensionar en el calendario. */
+export async function setHorario(db: DbClient, id: string, fecha: Date, fin: Date | null): Promise<number> {
+  const r = await db.reunion.updateMany({
+    where: { id, estado: { in: ["PROGRAMADA", "CONFIRMADA", "REPROGRAMADA"] }, deletedAt: null },
+    data: { fecha, fin },
+  });
   return r.count;
+}
+
+export type EventoCalendarioData = {
+  colegioId: string;
+  responsableUserId: string;
+  fecha: Date;
+  fin: Date | null;
+  recordatorioMinutos: number | null;
+  asunto: string;
+  descripcion: string | null;
+  ubicacionEnlace: string | null;
+  grupoCalendarioId: string | null;
+};
+
+/** Crea una reunión PROGRAMADA desde el calendario (sin resultado; modalidad opcional). */
+export async function createEventoCalendario(db: DbClient, data: EventoCalendarioData): Promise<{ id: string }> {
+  return db.reunion.create({
+    data: {
+      colegioId: data.colegioId,
+      responsableUserId: data.responsableUserId,
+      estado: "PROGRAMADA",
+      modalidadId: null,
+      fecha: data.fecha,
+      fin: data.fin,
+      recordatorioMinutos: data.recordatorioMinutos,
+      asunto: data.asunto,
+      descripcion: data.descripcion,
+      ubicacionEnlace: data.ubicacionEnlace,
+      grupoCalendarioId: data.grupoCalendarioId,
+    },
+    select: { id: true },
+  });
+}
+
+const EDITABLES: EstadoReunion[] = ["PROGRAMADA", "CONFIRMADA", "REPROGRAMADA"];
+
+/** Id de grupo de la copia (o null si la asignación no es múltiple). */
+export async function getGrupoId(id: string, db: DbClient = prisma): Promise<string | null> {
+  const r = await db.reunion.findUnique({ where: { id }, select: { grupoCalendarioId: true } });
+  return r?.grupoCalendarioId ?? null;
+}
+
+/** Copias EDITABLES del grupo (las realizadas/canceladas conservan sus datos). */
+export async function listGrupoEditable(grupoCalendarioId: string, db: DbClient = prisma): Promise<{ id: string }[]> {
+  return db.reunion.findMany({
+    where: { grupoCalendarioId, deletedAt: null, estado: { in: EDITABLES } },
+    select: { id: true },
+  });
+}
+
+export type CamposCompartidos = {
+  asunto: string;
+  colegioId: string;
+  descripcion: string | null;
+  ubicacionEnlace: string | null;
+  fecha: Date;
+  fin: Date | null;
+  recordatorioMinutos: number | null;
+};
+
+/** Actualiza los campos COMPARTIDOS (no toca estado/resultado/realizadaAt) de una copia editable. */
+export async function updateCamposCompartidos(db: DbClient, id: string, data: CamposCompartidos): Promise<number> {
+  const r = await db.reunion.updateMany({ where: { id, deletedAt: null, estado: { in: EDITABLES } }, data });
+  return r.count;
+}
+
+export async function replaceInducciones(db: DbClient, reunionId: string, planInduccionIds: string[]): Promise<void> {
+  await db.reunionInduccion.deleteMany({ where: { reunionId } });
+  for (const planInduccionId of [...new Set(planInduccionIds)]) {
+    await db.reunionInduccion.create({ data: { reunionId, planInduccionId } });
+  }
+}
+
+/** Datos editables de un evento del calendario (para precargar el formulario de edición). */
+export async function getEditable(id: string, db: DbClient = prisma, opts?: Restrict) {
+  const r = await db.reunion.findFirst({
+    where: { id, deletedAt: null, ...isolation(opts) },
+    select: {
+      id: true, colegioId: true, asunto: true, descripcion: true, ubicacionEnlace: true,
+      fecha: true, fin: true, recordatorioMinutos: true, grupoCalendarioId: true, estado: true,
+      inducciones: { select: { planInduccionId: true } },
+    },
+  });
+  if (!r) return null;
+  const grupoCount = r.grupoCalendarioId
+    ? await db.reunion.count({ where: { grupoCalendarioId: r.grupoCalendarioId, deletedAt: null } })
+    : 1;
+  return {
+    id: r.id, colegioId: r.colegioId, titulo: r.asunto, descripcion: r.descripcion,
+    ubicacionEnlace: r.ubicacionEnlace, inicio: r.fecha, fin: r.fin, recordatorioMinutos: r.recordatorioMinutos,
+    grupoCalendarioId: r.grupoCalendarioId, grupoCount, estado: r.estado,
+    planInduccionIds: r.inducciones.map((x) => x.planInduccionId),
+  };
+}
+
+export async function setCancelada(db: DbClient, id: string, motivo: string | null): Promise<number> {
+  const r = await db.reunion.updateMany({
+    where: { id, estado: { in: ["PROGRAMADA", "CONFIRMADA", "REPROGRAMADA"] }, deletedAt: null },
+    // El motivo se conserva en el resultado/auditoría (no se sobrescribe un resultado existente).
+    data: { estado: "CANCELADA", resultado: motivo },
+  });
+  return r.count;
+}
+
+export async function setConfirmada(db: DbClient, id: string, confirmadaPorUserId: string | null, observacion: string | null, ahora: Date): Promise<number> {
+  const r = await db.reunion.updateMany({
+    where: { id, estado: { in: ["PROGRAMADA", "REPROGRAMADA"] }, deletedAt: null },
+    data: { estado: "CONFIRMADA", confirmadaAt: ahora, confirmadaPorUserId, observacionConfirmacion: observacion },
+  });
+  return r.count;
+}
+
+/** Reprograma: deja la reunión en PROGRAMADA con la nueva fecha (el historial lo guarda el servicio). */
+export async function setReprogramada(db: DbClient, id: string, fechaNueva: Date): Promise<number> {
+  const r = await db.reunion.updateMany({
+    where: { id, estado: { in: ["PROGRAMADA", "CONFIRMADA", "REPROGRAMADA"] }, deletedAt: null },
+    data: { estado: "PROGRAMADA", fecha: fechaNueva, confirmadaAt: null, confirmadaPorUserId: null },
+  });
+  return r.count;
+}
+
+export async function crearReprogramacion(
+  db: DbClient,
+  data: { reunionId: string; fechaAnterior: Date; fechaNueva: Date; motivo: string; reprogramadaPorUserId: string | null },
+): Promise<void> {
+  await db.reunionReprogramacion.create({ data });
+}
+
+/** Datos de una reunión para el flujo (transiciones + reprogramación). */
+export async function getFlujo(
+  id: string,
+  db: DbClient = prisma,
+  opts?: Restrict,
+): Promise<{ id: string; colegioId: string; estado: EstadoReunion; fecha: Date } | null> {
+  return db.reunion.findFirst({
+    where: { id, deletedAt: null, ...isolation(opts) },
+    select: { id: true, colegioId: true, estado: true, fecha: true },
+  });
+}
+
+// --- Inducciones de la reunión ---
+
+export async function addInduccion(db: DbClient, reunionId: string, planInduccionId: string): Promise<void> {
+  await db.reunionInduccion.create({ data: { reunionId, planInduccionId } });
+}
+
+/** Cuántas de las inducciones indicadas pertenecen a un plan VIGENTE del colegio (para validar). */
+export async function contarInduccionesDelColegio(db: DbClient, colegioId: string, planInduccionIds: string[]): Promise<number> {
+  if (planInduccionIds.length === 0) return 0;
+  return db.planInduccion.count({
+    where: { id: { in: planInduccionIds }, deletedAt: null, plan: { colegioId, deletedAt: null } },
+  });
+}
+
+export async function listInduccionesDeReunion(reunionId: string, db: DbClient = prisma): Promise<{ planInduccionId: string; nombre: string }[]> {
+  const rows = await db.reunionInduccion.findMany({
+    where: { reunionId },
+    select: { planInduccionId: true, planInduccion: { select: { nombre: true } } },
+  });
+  return rows.map((r) => ({ planInduccionId: r.planInduccionId, nombre: r.planInduccion.nombre }));
 }
 
 export async function listByColegio(colegioId: string, db: DbClient = prisma): Promise<ReunionListItem[]> {
@@ -92,7 +262,7 @@ export async function getById(id: string, db: DbClient = prisma, opts?: Restrict
       acuerdos: {
         where: { deletedAt: null },
         orderBy: { createdAt: "asc" },
-        select: { id: true, descripcion: true, estado: true, responsableUserId: true, fechaLimite: true, requiereTicket: true, responsable: { select: { name: true } } },
+        select: { id: true, descripcion: true, estado: true, responsableUserId: true, fechaLimite: true, responsable: { select: { name: true } } },
       },
     },
   });
@@ -121,8 +291,6 @@ export async function getById(id: string, db: DbClient = prisma, opts?: Restrict
       responsableUserId: a.responsableUserId,
       responsableNombre: a.responsable?.name ?? null,
       fechaLimite: a.fechaLimite,
-      requiereTicket: a.requiereTicket,
-      ticketId: null, // se completa en Fase 7 (relación Ticket.acuerdoId)
     })),
   };
 }

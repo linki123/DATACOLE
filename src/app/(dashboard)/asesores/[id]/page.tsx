@@ -6,6 +6,7 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { SemaforoBadge } from "@/components/asignaciones/SemaforoBadge";
 import { AssignColegioForm } from "@/components/asignaciones/AssignColegioForm";
 import { UnassignButton } from "@/components/asignaciones/UnassignButton";
+import { MaxColegiosForm } from "@/components/asesores/MaxColegiosForm";
 import { NotFoundError } from "@/lib/errors";
 import { hasPermission } from "@/lib/rbac";
 import { getSessionUser } from "@/lib/session";
@@ -33,6 +34,7 @@ export default async function AsesorDetallePage({ params }: { params: Promise<{ 
   }
 
   const canManage = hasPermission(user, "asignaciones.gestionar");
+  const canGestionarAsesor = hasPermission(user, "asesores.gestionar");
   const asignables: ColegioAsignable[] = canManage ? await getColegiosAsignables() : [];
 
   return (
@@ -49,6 +51,17 @@ export default async function AsesorDetallePage({ params }: { params: Promise<{ 
         <span className="text-sm">Carga: <strong>{data.usados}/{data.asesor.maxColegios}</strong></span>
         <SemaforoBadge nivel={data.nivel} />
       </section>
+
+      {canGestionarAsesor ? (
+        <section className="flex flex-col gap-3">
+          <h2 className="text-lg font-medium">Límite de colegios</h2>
+          <MaxColegiosForm
+            asesorProfileId={data.asesor.id}
+            maxColegios={data.asesor.maxColegios}
+            usados={data.usados}
+          />
+        </section>
+      ) : null}
 
       {canManage ? (
         <section className="flex flex-col gap-3">

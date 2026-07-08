@@ -36,29 +36,27 @@ export async function Resumen360Section({ colegioId }: { colegioId: string }) {
         />
         <Kpi label="Historial diagnósticos" value={r.historialDiagnosticos} />
         <Kpi
-          label="Plan activo"
+          label="Ruta de Inducciones"
           value={r.planActivo ? <Link href={`/recuperacion/${r.planActivo.id}`} className="underline"><EstadoPlanBadge estado={r.planActivo.estado as EstadoPlan} /></Link> : <span className="text-zinc-500">—</span>}
         />
         <Kpi label="Alertas activas" value={r.alertasActivas} />
-        <Kpi label="Tickets abiertos" value={r.ticketsAbiertos} />
-        <Kpi label="Tickets vencidos" value={r.ticketsVencidos} />
         <div className="col-span-2 rounded-lg border border-zinc-200 p-3 dark:border-zinc-800">
-          <p className="text-xs uppercase text-zinc-500">Avance del plan</p>
+          <p className="text-xs uppercase text-zinc-500">Avance de la ruta</p>
           {r.planActivo ? <div className="mt-2"><ProgressStatus progreso={r.planActivo.progreso} /></div> : <p className="mt-1 text-sm text-zinc-500">Sin plan activo.</p>}
         </div>
       </div>
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <div className="rounded-lg border border-zinc-200 p-3 dark:border-zinc-800">
-          <p className="text-xs uppercase text-zinc-500">Próximas tareas</p>
-          {r.proximasTareas.length === 0 ? (
-            <p className="mt-1 text-sm text-zinc-500">Sin tareas próximas.</p>
+          <p className="text-xs uppercase text-zinc-500">Criterios pendientes</p>
+          {r.criteriosPendientes.length === 0 ? (
+            <p className="mt-1 text-sm text-zinc-500">Sin criterios pendientes.</p>
           ) : (
             <ul className="mt-1 flex flex-col gap-1 text-sm">
-              {r.proximasTareas.map((t) => (
+              {r.criteriosPendientes.map((t) => (
                 <li key={t.id} className="flex justify-between gap-2">
                   <span>{t.titulo}</span>
-                  <span className="text-xs text-zinc-500">{t.proximaFecha ? t.proximaFecha.toLocaleDateString("es") : ""} · {t.avance}%</span>
+                  <span className="text-xs text-zinc-500">{t.induccionNombre}</span>
                 </li>
               ))}
             </ul>

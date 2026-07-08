@@ -10,9 +10,7 @@ export type Resumen360 = {
   ultimoDiagnostico: { id: string; nivelCode: string | null; nivelNombre: string | null; porcentaje: number | null; finalizadoAt: Date | null } | null;
   historialDiagnosticos: number;
   planActivo: { id: string; estado: string; progreso: number } | null;
-  proximasTareas: { id: string; titulo: string; proximaFecha: Date | null; avance: number }[];
-  ticketsAbiertos: number;
-  ticketsVencidos: number;
+  criteriosPendientes: { id: string; titulo: string; induccionNombre: string }[];
   alertasActivas: number;
   actividadReciente: ActividadItem[];
 };
@@ -28,13 +26,11 @@ export async function getResumen360(colegioId: string): Promise<Resumen360> {
   const colegio = await findColegioAccesible(colegioId, prisma, { restrictToAsesorProfileId: restriccion });
   if (!colegio) throw new NotFoundError("El colegio no existe.");
 
-  const ahora = new Date();
-  const [ultimo, historial, plan, proximasTareas, tickets, alertasActivas, actividadReciente] = await Promise.all([
+  const [ultimo, historial, plan, criteriosPendientes, alertasActivas, actividadReciente] = await Promise.all([
     repo.ultimoDiagnostico(colegioId),
     repo.historialDiagnosticosCount(colegioId),
     repo.planActivo(colegioId),
-    repo.proximasTareas(colegioId),
-    repo.ticketsResumen(colegioId, ahora),
+    repo.criteriosPendientes(colegioId),
     repo.alertasActivasCount(colegioId),
     repo.actividadReciente(colegioId),
   ]);
@@ -43,9 +39,7 @@ export async function getResumen360(colegioId: string): Promise<Resumen360> {
     ultimoDiagnostico: ultimo ? { id: ultimo.id, nivelCode: ultimo.nivelCode, nivelNombre: ultimo.nivelNombre, porcentaje: ultimo.porcentaje !== null ? Number(ultimo.porcentaje) : null, finalizadoAt: ultimo.finalizadoAt } : null,
     historialDiagnosticos: historial,
     planActivo: plan ? { id: plan.id, estado: plan.estado, progreso: Number(plan.progreso) } : null,
-    proximasTareas,
-    ticketsAbiertos: tickets.abiertos,
-    ticketsVencidos: tickets.vencidos,
+    criteriosPendientes,
     alertasActivas,
     actividadReciente,
   };

@@ -1,17 +1,37 @@
 import type { Tono } from "@/lib/progress";
 
 /**
- * Estado de una INDUCCIÓN del plan (consciente del reporte). NO cambia la fórmula
- * de progreso (sigue siendo el ponderado del servidor): solo deriva un estado a
- * partir del progreso + el reporte mínimo + la próxima fecha.
- *
- * Reglas (prototipo):
- *  - PENDIENTE: 0% y sin reporte.
- *  - EN_PROGRESO: 1–99% o con reporte (pero no completada/vencida).
- *  - COMPLETADA: 100% Y reporte mínimo válido (evidencia mínima).
- *  - VENCIDA: próxima fecha pasada y no completada.
+ * Estado de una INDUCCIÓN del plan, DERIVADO de sus criterios (checklist):
+ *  - PENDIENTE: 0 criterios completados.
+ *  - EN_PROGRESO: algunos criterios completados (no todos).
+ *  - COMPLETADA: todos los criterios completados (con al menos uno).
+ * No depende de reportes, fechas ni avances manuales. Nunca se escribe a mano.
  */
-export type EstadoInduccion = "PENDIENTE" | "EN_PROGRESO" | "COMPLETADA" | "VENCIDA";
+export type EstadoInduccion = "PENDIENTE" | "EN_PROGRESO" | "COMPLETADA";
+
+export function estadoInduccion(input: { completados: number; total: number }): EstadoInduccion {
+  if (input.total > 0 && input.completados >= input.total) return "COMPLETADA";
+  if (input.completados > 0) return "EN_PROGRESO";
+  return "PENDIENTE";
+}
+
+export const ESTADO_INDUCCION_LABEL: Record<EstadoInduccion, string> = {
+  PENDIENTE: "Pendiente",
+  EN_PROGRESO: "En proceso",
+  COMPLETADA: "Completada",
+};
+
+export const ESTADO_INDUCCION_TONO: Record<EstadoInduccion, Tono> = {
+  PENDIENTE: "gris",
+  EN_PROGRESO: "ambar",
+  COMPLETADA: "verde",
+};
+
+// ---------------------------------------------------------------------------
+// Reporte de inducción (flujo reunión → reporte → evolución del diagnóstico).
+// Es INDEPENDIENTE de la checklist de criterios; valida la evidencia mínima del
+// cierre de una inducción y alimenta `reporte-estado.ts`.
+// ---------------------------------------------------------------------------
 
 /** Campos del reporte necesarios para validar la evidencia mínima. */
 export type ReporteMinimoCampos = {
@@ -44,30 +64,3 @@ export function reporteMinimoValido(r: ReporteMinimoCampos | null | undefined): 
     r.proximaFecha !== null
   );
 }
-
-export function estadoInduccion(input: {
-  progreso: number;
-  reporte: ReporteMinimoCampos | null;
-  proximaFecha: Date | null;
-  ahora: Date;
-}): EstadoInduccion {
-  const completada = input.progreso >= 100 && reporteMinimoValido(input.reporte);
-  if (completada) return "COMPLETADA";
-  if (input.proximaFecha && input.proximaFecha.getTime() < input.ahora.getTime()) return "VENCIDA";
-  if (input.progreso > 0 || input.reporte !== null) return "EN_PROGRESO";
-  return "PENDIENTE";
-}
-
-export const ESTADO_INDUCCION_LABEL: Record<EstadoInduccion, string> = {
-  PENDIENTE: "Pendiente",
-  EN_PROGRESO: "En proceso",
-  COMPLETADA: "Completada",
-  VENCIDA: "Vencida",
-};
-
-export const ESTADO_INDUCCION_TONO: Record<EstadoInduccion, Tono> = {
-  PENDIENTE: "gris",
-  EN_PROGRESO: "ambar",
-  COMPLETADA: "verde",
-  VENCIDA: "rojo",
-};

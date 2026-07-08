@@ -24,7 +24,7 @@ suite("Reporte de inducción — integración", () => {
   /** Crea un colegio con plan + inducciones y, por defecto, un asesor con asignación activa. */
   async function planConInducciones(
     nombreColegio: string,
-    codes: { code: string; progreso?: number }[],
+    codes: { code: string; progreso?: number; criterios?: boolean[] }[],
     opts?: { conAsesor?: boolean },
   ): Promise<{ colegioId: string; planId: string; ids: Record<string, string>; asesorUserId: string | null }> {
     const colegio = await prisma.colegio.create({ data: { nombre: nombreColegio, activo: true } });
@@ -42,6 +42,9 @@ suite("Reporte de inducción — integración", () => {
     const ids: Record<string, string> = {};
     for (const c of codes) {
       const pi = await prisma.planInduccion.create({ data: { planId: plan.id, code: c.code, nombre: `Ind ${c.code}`, progreso: c.progreso ?? 0 } });
+      for (const completado of c.criterios ?? []) {
+        await prisma.tareaPlan.create({ data: { planInduccionId: pi.id, titulo: "crit", completado } });
+      }
       ids[c.code] = pi.id;
     }
     return { colegioId: colegio.id, planId: plan.id, ids, asesorUserId };
@@ -93,9 +96,13 @@ suite("Reporte de inducción — integración", () => {
     await expect(registrarReporteCore(prisma, { planInduccionId: ids["WEB"], ...minimo, cerrar: true, creadoPorUserId: null })).rejects.toThrow();
   });
 
-  it("la matriz refleja COMPLETADA solo con 100% + reporte mínimo de cierre", async () => {
-    const { ids } = await planConInducciones("C1", [{ code: "WEB", progreso: 100 }, { code: "PENSIONES", progreso: 100 }]);
-    // WEB: 100% + cierre con evidencia → COMPLETADA. PENSIONES: 100% sin reporte → EN_PROGRESO.
+  it("la matriz deriva el estado de cada inducción de sus CRITERIOS (no del reporte)", async () => {
+    // WEB: todos los criterios completados → COMPLETADA. PENSIONES: algunos → EN_PROGRESO.
+    // El reporte de cierre NO altera el estado de la matriz (depende solo de los criterios).
+    const { ids } = await planConInducciones("C1", [
+      { code: "WEB", progreso: 100, criterios: [true, true] },
+      { code: "PENSIONES", progreso: 50, criterios: [true, false] },
+    ]);
     await registrarReporteCore(prisma, { planInduccionId: ids["WEB"], ...minimo, cerrar: true, creadoPorUserId: null });
     const { items } = await planRepo.listMatrizSeguimiento(prisma, { filtros: {}, sort: SORT, skip: 0, take: 20, ahora: new Date() });
     const fila = items[0];

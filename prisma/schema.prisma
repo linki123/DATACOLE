@@ -84,15 +84,10 @@ model User {
   reunionesResponsable Reunion[]            @relation("ReunionResponsable")
   reunionesParticipa   ReunionUsuario[]     @relation("ReunionParticipante")
   acuerdosResponsable  Acuerdo[]            @relation("AcuerdoResponsable")
-  // Fase 7
-  ticketsCreados       Ticket[]             @relation("TicketCreador")
-  ticketsAsignados     Ticket[]             @relation("TicketAsignado")
-  ticketsResueltos     Ticket[]             @relation("TicketResuelto")
-  ticketsCerrados      Ticket[]             @relation("TicketCerrado")
-  ticketEventos        TicketEvento[]       @relation("TicketEventoAutor")
-  ticketAdjuntos       TicketAdjunto[]      @relation("TicketAdjuntoAutor")
   // Fase 8
   alertasRecibidas     AlertaDestinatario[] @relation("AlertaDestinatarioUser")
+  // Revisiones de colegio realizadas por el asesor (meta diaria de revisiones).
+  revisionesColegio    RevisionColegio[]    @relation("RevisionColegioAsesor")
 
   @@index([roleId])
   @@index([deletedAt])
@@ -101,7 +96,7 @@ model User {
 model AsesorProfile {
   id          String    @id @default(cuid())
   userId      String    @unique
-  maxColegios Int       @default(50)
+  maxColegios Int       @default(60)
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
   deletedAt   DateTime?
@@ -156,11 +151,11 @@ model Colegio {
   estado       EstadoColegio?      @relation(fields: [estadoId], references: [id], onDelete: Restrict)
   asignaciones AsignacionColegio[]
   diagnosticos Diagnostico[]
+  revisiones   RevisionColegio[]
   planes       PlanRecuperacion[]
   contactos    Contacto[]
   reuniones    Reunion[]
   acuerdos     Acuerdo[]
-  tickets      Ticket[]
   alertas      Alerta[]
 
   @@index([activo])
@@ -259,7 +254,8 @@ model CriterioDiagnostico {
   updatedAt   DateTime  @updatedAt
   deletedAt   DateTime?
 
-  modulo ModuloDiagnostico @relation(fields: [moduloId], references: [id], onDelete: Restrict)
+  modulo            ModuloDiagnostico          @relation(fields: [moduloId], references: [id], onDelete: Restrict)
+  vinculosEvolucion CriterioInduccionVinculo[]
 
   @@index([moduloId])
   @@index([activo])
@@ -288,26 +284,28 @@ enum EstadoDiagnostico {
 }
 
 model Diagnostico {
-  id                  String            @id @default(cuid())
-  colegioId           String
-  creadoPorUserId     String?
-  finalizadoPorUserId String?
-  estado              EstadoDiagnostico @default(BORRADOR)
+  id                    String            @id @default(cuid())
+  colegioId             String
+  creadoPorUserId       String?
+  finalizadoPorUserId   String?
+  estado                EstadoDiagnostico @default(BORRADOR)
   // Snapshots congelados al crear el borrador / al finalizar.
-  escalaSnapshot      Json
-  valorMaximoEscala   Int
-  rangosSnapshot      Json?
+  escalaSnapshot        Json
+  valorMaximoEscala     Int
+  rangosSnapshot        Json?
   // Resultado calculado en servidor al finalizar.
-  puntajeObtenido     Float?
-  puntajeMaximo       Float?
-  porcentaje          Decimal?          @db.Decimal(5, 2)
-  nivelCode           String?
-  nivelNombre         String?
-  observaciones       String?
-  finalizadoAt        DateTime?
-  createdAt           DateTime          @default(now())
-  updatedAt           DateTime          @updatedAt
-  deletedAt           DateTime?
+  puntajeObtenido       Float?
+  puntajeMaximo         Float?
+  porcentaje            Decimal?          @db.Decimal(5, 2)
+  nivelCode             String?
+  nivelNombre           String?
+  observaciones         String?
+  finalizadoAt          DateTime?
+  // Diagnóstico que se usó como BASE (precarga). El anterior permanece intacto.
+  diagnosticoAnteriorId String?
+  createdAt             DateTime          @default(now())
+  updatedAt             DateTime          @updatedAt
+  deletedAt             DateTime?
 
   colegio  Colegio              @relation(fields: [colegioId], references: [id], onDelete: Restrict)
   detalles DiagnosticoDetalle[]
@@ -366,8 +364,9 @@ model Induccion {
   updatedAt   DateTime  @updatedAt
   deletedAt   DateTime?
 
-  tareas          TareaInduccion[]
-  planInducciones PlanInduccion[]
+  tareas            TareaInduccion[]
+  planInducciones   PlanInduccion[]
+  vinculosEvolucion CriterioInduccionVinculo[]
 
   @@index([activo])
   @@index([deletedAt])
@@ -390,6 +389,9 @@ model TareaInduccion {
   @@index([deletedAt])
 }
 
+// Catálogo histórico de estados de tarea. Ya NO se usa para los criterios (checklist):
+// el estado de la inducción se DERIVA de los criterios completados. Se conserva como
+// catálogo inerte para no romper su configuración.
 model EstadoTarea {
   id        String    @id @default(cuid())
   code      String    @unique
@@ -399,8 +401,6 @@ model EstadoTarea {
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
   deletedAt DateTime?
-
-  tareas TareaPlan[]
 
   @@index([activo])
   @@index([deletedAt])
@@ -460,6 +460,7 @@ model PlanInduccion {
   induccion Induccion?         @relation(fields: [induccionId], references: [id], onDelete: SetNull)
   tareas    TareaPlan[]
   reportes  ReporteInduccion[]
+  reuniones ReunionInduccion[]
 
   @@index([planId])
   @@index([deletedAt])
@@ -486,6 +487,8 @@ model ReporteInduccion {
   observaciones     String?
   estado            EstadoReporteInduccion @default(EN_PROGRESO)
   creadoPorUserId   String?
+  // M22 — reunión de origen (trazabilidad reunión→reporte; sin inferir por fechas).
+  reunionId         String?
   createdAt         DateTime               @default(now())
   updatedAt         DateTime               @updatedAt
   deletedAt         DateTime?
@@ -493,33 +496,35 @@ model ReporteInduccion {
   planInduccion PlanInduccion @relation(fields: [planInduccionId], references: [id], onDelete: Cascade)
 
   @@index([planInduccionId, createdAt])
+  @@index([reunionId])
   @@index([deletedAt])
 }
 
+// Criterio CHECKLIST de una inducción del plan. NO es operativo (sin avance %, estado
+// manual, responsable, fechas ni acuerdos): solo se marca completado y un comentario
+// opcional, con la fecha/usuario de la última edición (automáticos, desde la sesión).
 model TareaPlan {
-  id                String    @id @default(cuid())
-  planInduccionId   String
-  estadoTareaId     String?
-  titulo            String
-  descripcion       String?
-  orden             Int       @default(0)
-  peso              Int       @default(1)
-  responsableUserId String?
-  acuerdos          String?
-  proximaAccion     String?
-  proximaFecha      DateTime?
-  avance            Int       @default(0) // 0-100
-  observaciones     String?
-  createdAt         DateTime  @default(now())
-  updatedAt         DateTime  @updatedAt
-  deletedAt         DateTime?
+  id               String    @id @default(cuid())
+  planInduccionId  String
+  titulo           String
+  descripcion      String?
+  orden            Int       @default(0)
+  peso             Int       @default(1)
+  // Estado del criterio (checklist).
+  completado       Boolean   @default(false)
+  completadaAt     DateTime?
+  comentario       String?
+  // Trazabilidad de la última edición (marcar/desmarcar/comentar). Vacío si nunca se editó.
+  ultimaEdicionAt  DateTime?
+  editadoPorUserId String?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+  deletedAt        DateTime?
 
   planInduccion PlanInduccion   @relation(fields: [planInduccionId], references: [id], onDelete: Cascade)
-  estadoTarea   EstadoTarea?    @relation(fields: [estadoTareaId], references: [id], onDelete: SetNull)
   evidencias    EvidenciaPlan[]
 
   @@index([planInduccionId])
-  @@index([estadoTareaId])
   @@index([deletedAt])
 }
 
@@ -549,8 +554,10 @@ model EvidenciaPlan {
 
 enum EstadoReunion {
   PROGRAMADA
+  CONFIRMADA
   REALIZADA
   CANCELADA
+  REPROGRAMADA
 }
 
 enum EstadoAcuerdo {
@@ -622,33 +629,80 @@ model Contacto {
 }
 
 model Reunion {
-  id                String        @id @default(cuid())
-  colegioId         String
-  responsableUserId String?
-  modalidadId       String?
-  fecha             DateTime
-  asunto            String
-  descripcion       String?
-  estado            EstadoReunion @default(PROGRAMADA)
-  resultado         String?
-  ubicacionEnlace   String?
-  proximaFecha      DateTime?
-  createdAt         DateTime      @default(now())
-  updatedAt         DateTime      @updatedAt
-  deletedAt         DateTime?
+  id                      String        @id @default(cuid())
+  colegioId               String
+  responsableUserId       String?
+  modalidadId             String?
+  fecha                   DateTime
+  // Fin del bloque horario (calendario). Permite duración y redimensionar; opcional.
+  fin                     DateTime?
+  // Recordatorio en minutos antes (calendario). Por defecto 1 hora; opcional.
+  recordatorioMinutos     Int?
+  // Fecha/hora REAL de realización (separada de `fecha`, que es la programada). La métrica
+  // diaria de cumplimiento cuenta por este campo, no por la fecha programada.
+  realizadaAt             DateTime?
+  // Agrupa las copias creadas por jefatura para varios asesores (asignación múltiple
+  // normalizada). Cada copia conserva su estado individual; el grupo permite editar todas.
+  grupoCalendarioId       String?
+  asunto                  String
+  descripcion             String?
+  estado                  EstadoReunion @default(PROGRAMADA)
+  resultado               String?
+  ubicacionEnlace         String?
+  proximaFecha            DateTime?
+  // M17 — confirmación (no reescribe estado silenciosamente; trazabilidad explícita).
+  confirmadaAt            DateTime?
+  confirmadaPorUserId     String?
+  observacionConfirmacion String?
+  createdAt               DateTime      @default(now())
+  updatedAt               DateTime      @updatedAt
+  deletedAt               DateTime?
 
-  colegio                Colegio           @relation(fields: [colegioId], references: [id], onDelete: Restrict)
-  responsable            User?             @relation("ReunionResponsable", fields: [responsableUserId], references: [id], onDelete: SetNull)
-  modalidad              ModalidadReunion? @relation(fields: [modalidadId], references: [id], onDelete: SetNull)
+  colegio                Colegio                 @relation(fields: [colegioId], references: [id], onDelete: Restrict)
+  responsable            User?                   @relation("ReunionResponsable", fields: [responsableUserId], references: [id], onDelete: SetNull)
+  modalidad              ModalidadReunion?       @relation(fields: [modalidadId], references: [id], onDelete: SetNull)
   participantesUsuarios  ReunionUsuario[]
   participantesContactos ReunionContacto[]
   acuerdos               Acuerdo[]
+  reprogramaciones       ReunionReprogramacion[]
+  inducciones            ReunionInduccion[]
 
   @@index([colegioId])
   @@index([estado])
   @@index([fecha])
+  @@index([realizadaAt])
+  @@index([grupoCalendarioId])
   @@index([proximaFecha])
   @@index([deletedAt])
+}
+
+// M21 — relación normalizada reunión ↔ inducción del plan (sin CSV ni JSON).
+model ReunionInduccion {
+  id              String   @id @default(cuid())
+  reunionId       String
+  planInduccionId String
+  createdAt       DateTime @default(now())
+
+  reunion       Reunion       @relation(fields: [reunionId], references: [id], onDelete: Cascade)
+  planInduccion PlanInduccion @relation(fields: [planInduccionId], references: [id], onDelete: Cascade)
+
+  @@unique([reunionId, planInduccionId])
+  @@index([planInduccionId])
+}
+
+// M17 — historial de reprogramaciones (conserva fecha anterior y nueva, usuario y motivo).
+model ReunionReprogramacion {
+  id                    String   @id @default(cuid())
+  reunionId             String
+  fechaAnterior         DateTime
+  fechaNueva            DateTime
+  motivo                String?
+  reprogramadaPorUserId String?
+  createdAt             DateTime @default(now())
+
+  reunion Reunion @relation(fields: [reunionId], references: [id], onDelete: Cascade)
+
+  @@index([reunionId])
 }
 
 model ReunionUsuario {
@@ -686,7 +740,6 @@ model Acuerdo {
   prioridadId       String?
   fechaLimite       DateTime?
   estado            EstadoAcuerdo @default(PENDIENTE)
-  requiereTicket    Boolean       @default(false)
   createdAt         DateTime      @default(now())
   updatedAt         DateTime      @updatedAt
   deletedAt         DateTime?
@@ -695,7 +748,6 @@ model Acuerdo {
   colegio     Colegio    @relation(fields: [colegioId], references: [id], onDelete: Restrict)
   responsable User?      @relation("AcuerdoResponsable", fields: [responsableUserId], references: [id], onDelete: SetNull)
   prioridad   Prioridad? @relation(fields: [prioridadId], references: [id], onDelete: SetNull)
-  ticket      Ticket?    @relation("AcuerdoTicket")
 
   @@index([reunionId])
   @@index([colegioId])
@@ -703,49 +755,7 @@ model Acuerdo {
   @@index([deletedAt])
 }
 
-// =====================================================================
-// Fase 7 — Tickets y SLA
-// =====================================================================
-
-enum EstadoTicket {
-  ABIERTO
-  ASIGNADO
-  EN_PROGRESO
-  RESUELTO
-  CERRADO
-  CANCELADO
-}
-
-enum TipoEventoTicket {
-  COMENTARIO
-  CAMBIO_ESTADO
-  ASIGNACION
-  CAMBIO_PRIORIDAD
-  CAMBIO_CATEGORIA
-  PRIMERA_RESPUESTA
-  RESOLUCION
-  CIERRE
-  REAPERTURA
-  CANCELACION
-}
-
-model CategoriaTicket {
-  id        String    @id @default(cuid())
-  code      String    @unique
-  nombre    String
-  orden     Int       @default(0)
-  activo    Boolean   @default(true)
-  createdAt DateTime  @default(now())
-  updatedAt DateTime  @updatedAt
-  deletedAt DateTime?
-
-  tickets     Ticket[]
-  slaPolicies SlaPolicy[]
-
-  @@index([activo])
-  @@index([deletedAt])
-}
-
+// Catálogo de PRIORIDADES (usado por los acuerdos de las reuniones). Configurable.
 model Prioridad {
   id        String    @id @default(cuid())
   code      String    @unique
@@ -757,127 +767,9 @@ model Prioridad {
   updatedAt DateTime  @updatedAt
   deletedAt DateTime?
 
-  acuerdos    Acuerdo[]
-  tickets     Ticket[]
-  slaPolicies SlaPolicy[]
+  acuerdos Acuerdo[]
 
   @@index([activo])
-  @@index([deletedAt])
-}
-
-model SlaPolicy {
-  id                    String    @id @default(cuid())
-  code                  String    @unique
-  nombre                String
-  categoriaId           String?
-  prioridadId           String?
-  primeraRespuestaHoras Int?
-  resolucionHoras       Int
-  proximoAVencerHoras   Int       @default(4)
-  orden                 Int       @default(0)
-  activo                Boolean   @default(true)
-  createdAt             DateTime  @default(now())
-  updatedAt             DateTime  @updatedAt
-  deletedAt             DateTime?
-
-  categoria CategoriaTicket? @relation(fields: [categoriaId], references: [id], onDelete: SetNull)
-  prioridad Prioridad?       @relation(fields: [prioridadId], references: [id], onDelete: SetNull)
-  tickets   Ticket[]
-
-  @@index([activo])
-  @@index([deletedAt])
-}
-
-model Ticket {
-  id                          String       @id @default(cuid())
-  colegioId                   String
-  acuerdoId                   String?
-  creadoPorUserId             String?
-  asignadoUserId              String?
-  categoriaId                 String?
-  prioridadId                 String?
-  slaPolicyId                 String?
-  asunto                      String
-  descripcion                 String?
-  estado                      EstadoTicket @default(ABIERTO)
-  fechaAsignacion             DateTime?
-  fechaPrimeraRespuesta       DateTime?
-  fechaResolucion             DateTime?
-  fechaCierre                 DateTime?
-  fechaCancelacion            DateTime?
-  // Fechas límite derivadas (persistidas para filtrar en BD).
-  fechaLimite                 DateTime
-  fechaLimitePrimeraRespuesta DateTime?
-  // Snapshot inmutable de la política/objetivos/prioridad/fecha base aplicados.
-  slaSnapshot                 Json
-  resueltoPorUserId           String?
-  cerradoPorUserId            String?
-  createdAt                   DateTime     @default(now())
-  updatedAt                   DateTime     @updatedAt
-  deletedAt                   DateTime?
-
-  colegio     Colegio          @relation(fields: [colegioId], references: [id], onDelete: Restrict)
-  acuerdo     Acuerdo?         @relation("AcuerdoTicket", fields: [acuerdoId], references: [id], onDelete: SetNull)
-  creadoPor   User?            @relation("TicketCreador", fields: [creadoPorUserId], references: [id], onDelete: SetNull)
-  asignado    User?            @relation("TicketAsignado", fields: [asignadoUserId], references: [id], onDelete: SetNull)
-  resueltoPor User?            @relation("TicketResuelto", fields: [resueltoPorUserId], references: [id], onDelete: SetNull)
-  cerradoPor  User?            @relation("TicketCerrado", fields: [cerradoPorUserId], references: [id], onDelete: SetNull)
-  categoria   CategoriaTicket? @relation(fields: [categoriaId], references: [id], onDelete: SetNull)
-  prioridad   Prioridad?       @relation(fields: [prioridadId], references: [id], onDelete: SetNull)
-  slaPolicy   SlaPolicy?       @relation(fields: [slaPolicyId], references: [id], onDelete: SetNull)
-  eventos     TicketEvento[]
-  adjuntos    TicketAdjunto[]
-
-  // Un solo ticket NO eliminado por acuerdo (índice único parcial).
-  @@unique([acuerdoId], map: "Ticket_acuerdo_unico", where: { deletedAt: null })
-  @@index([colegioId])
-  @@index([estado])
-  @@index([asignadoUserId])
-  @@index([prioridadId])
-  @@index([categoriaId])
-  @@index([fechaLimite])
-  @@index([deletedAt])
-}
-
-model TicketEvento {
-  id              String           @id @default(cuid())
-  ticketId        String
-  autorUserId     String?
-  autorNombre     String? // snapshot del nombre visible (historial inmutable)
-  tipo            TipoEventoTicket
-  comentario      String?
-  snapshotAntes   Json?
-  snapshotDespues Json?
-  createdAt       DateTime         @default(now())
-
-  ticket   Ticket          @relation(fields: [ticketId], references: [id], onDelete: Cascade)
-  autor    User?           @relation("TicketEventoAutor", fields: [autorUserId], references: [id], onDelete: SetNull)
-  adjuntos TicketAdjunto[]
-
-  @@index([ticketId])
-  @@index([createdAt])
-}
-
-model TicketAdjunto {
-  id              String    @id @default(cuid())
-  ticketId        String
-  eventoId        String?
-  tipo            String // "ARCHIVO" | "URL"
-  nombre          String
-  tipoMime        String?
-  tamanoBytes     Int?
-  storageKey      String?   @unique
-  urlExterna      String?
-  subidoPorUserId String?
-  subidoPorNombre String? // snapshot del nombre visible
-  createdAt       DateTime  @default(now())
-  deletedAt       DateTime?
-
-  ticket Ticket        @relation(fields: [ticketId], references: [id], onDelete: Cascade)
-  evento TicketEvento? @relation(fields: [eventoId], references: [id], onDelete: SetNull)
-  autor  User?         @relation("TicketAdjuntoAutor", fields: [subidoPorUserId], references: [id], onDelete: SetNull)
-
-  @@index([ticketId])
   @@index([deletedAt])
 }
 
@@ -886,18 +778,13 @@ model TicketAdjunto {
 // =====================================================================
 
 enum TipoAlerta {
-  TICKET_PRIMERA_RESPUESTA_PROXIMA
-  TICKET_PRIMERA_RESPUESTA_VENCIDA
-  TICKET_RESOLUCION_PROXIMA
-  TICKET_RESOLUCION_VENCIDA
-  TICKET_SIN_RESPONSABLE
   REUNION_PROXIMA
   SEGUIMIENTO_VENCIDO
   ACUERDO_PROXIMO
   ACUERDO_VENCIDO
-  TAREA_PROXIMA
-  TAREA_VENCIDA
   PLAN_ATRASADO
+  USO_BAJO
+  USO_REDUCCION
 }
 
 enum Severidad {
@@ -1041,4 +928,542 @@ model RateLimit {
 
   @@unique([action, keyHash, windowStart])
   @@index([expiresAt])
+}
+
+// =====================================================================
+// Metas y reportes de cumplimiento (M16)
+// =====================================================================
+
+enum MetaPeriodicidad {
+  DIARIA
+  SEMANAL
+  MENSUAL
+}
+
+enum MetaTipoMedicion {
+  CANTIDAD
+  RANGO
+  PORCENTAJE
+  CUMPLIMIENTO_BOOLEANO
+  ENTREGABLE
+  INDICADOR
+}
+
+enum MetaAlcance {
+  GLOBAL
+  ROL
+  EQUIPO
+  ASESOR
+}
+
+enum EstadoMeta {
+  CUMPLIDA
+  EN_PROGRESO
+  EN_RIESGO
+  NO_CUMPLIDA
+  SIN_DATOS
+  NO_APLICA
+}
+
+/**
+ * Configuración de una meta. NO almacena resultados ni contadores manuales: el
+ * resultado se calcula desde registros operativos reales vía `metricaCode` (registro
+ * interno cerrado de métricas). Editable desde /configuracion/metas.
+ */
+model Meta {
+  id            String           @id @default(cuid())
+  code          String           @unique // código estable (REUNIONES_AGENDADAS, ...)
+  nombre        String
+  descripcion   String?
+  periodicidad  MetaPeriodicidad
+  tipoMedicion  MetaTipoMedicion
+  unidad        String?
+  valorMinimo   Decimal?         @db.Decimal(12, 2)
+  valorObjetivo Decimal?         @db.Decimal(12, 2)
+  valorMaximo   Decimal?         @db.Decimal(12, 2)
+  alcance       MetaAlcance      @default(ROL)
+  // Cuando alcance = ROL, el código de rol al que aplica (p. ej. ASESOR).
+  rolCode       String?
+  // Código del resolver de métrica (registro cerrado en código, nunca SQL libre).
+  metricaCode   String
+  orden         Int              @default(0)
+  activa        Boolean          @default(true)
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
+  deletedAt     DateTime?
+
+  snapshots MetaPeriodoSnapshot[]
+
+  @@index([activa])
+  @@index([periodicidad])
+  @@index([deletedAt])
+}
+
+/**
+ * Snapshot INMUTABLE del resultado de una meta para un periodo y alcance. Congela la
+ * configuración usada al cerrar, de modo que modificar la meta después no altera el
+ * histórico. Unicidad por (meta, alcance, periodo) → cierre idempotente y sin
+ * duplicados ante ejecuciones concurrentes.
+ */
+model MetaPeriodoSnapshot {
+  id              String           @id @default(cuid())
+  metaId          String?
+  metaCode        String
+  nombre          String
+  periodicidad    MetaPeriodicidad
+  tipoMedicion    MetaTipoMedicion
+  unidad          String?
+  valorMinimo     Decimal?         @db.Decimal(12, 2)
+  valorObjetivo   Decimal?         @db.Decimal(12, 2)
+  valorMaximo     Decimal?         @db.Decimal(12, 2)
+  resultado       Decimal          @db.Decimal(12, 2)
+  diferencia      Decimal?         @db.Decimal(12, 2)
+  porcentaje      Decimal?         @db.Decimal(7, 2)
+  estado          EstadoMeta
+  periodoInicio   DateTime
+  periodoFin      DateTime
+  fechaCalculo    DateTime         @default(now())
+  // Clave de alcance: "GLOBAL" o "ASESOR:<asesorProfileId>".
+  alcanceKey      String
+  asesorProfileId String?
+  userId          String?
+  createdAt       DateTime         @default(now())
+
+  meta Meta? @relation(fields: [metaId], references: [id], onDelete: SetNull)
+
+  @@unique([metaCode, alcanceKey, periodoInicio, periodoFin], map: "MetaPeriodoSnapshot_periodo_unico")
+  @@index([periodoInicio, periodoFin])
+  @@index([asesorProfileId])
+  @@index([metaCode])
+}
+
+// =====================================================================
+// Entregables (M18) — videos, manuales, guías, reportes, otros
+// =====================================================================
+
+enum EntregableTipo {
+  VIDEO
+  MANUAL
+  GUIA
+  REPORTE
+  OTRO
+}
+
+enum EntregableEstado {
+  BORRADOR
+  PUBLICADO
+  ARCHIVADO
+}
+
+/**
+ * Entregable producido por un asesor (autor). El conteo de metas
+ * VIDEOS_ENTREGADOS/MANUALES_ENTREGADOS cuenta los creados O actualizados (con
+ * revisión real auditada) en el periodo. `url` único (no eliminado) evita inflar la
+ * meta registrando el mismo enlace/archivo dos veces.
+ */
+model Entregable {
+  id           String           @id @default(cuid())
+  tipo         EntregableTipo
+  titulo       String
+  descripcion  String?
+  autorUserId  String? // atribución por autor (scalar; auditoría cubre la trazabilidad)
+  moduloId     String? // ModuloDiagnostico relacionado (opcional, informativo)
+  colegioId    String? // colegio relacionado (opcional, informativo)
+  url          String? // enlace o archivo
+  evidenciaUrl String?
+  estado       EntregableEstado @default(PUBLICADO)
+  createdAt    DateTime         @default(now())
+  updatedAt    DateTime         @updatedAt
+  deletedAt    DateTime?
+
+  revisiones EntregableRevision[]
+
+  // Un mismo enlace/archivo no puede registrarse dos veces (entre no eliminados).
+  @@unique([url], map: "Entregable_url_unico", where: { deletedAt: null })
+  @@index([autorUserId])
+  @@index([tipo])
+  @@index([deletedAt])
+  @@index([createdAt])
+}
+
+/**
+ * Revisión (actualización real) de un entregable: prueba que fue actualizado en una fecha.
+ */
+model EntregableRevision {
+  id           String   @id @default(cuid())
+  entregableId String
+  autorUserId  String?
+  nota         String?
+  createdAt    DateTime @default(now())
+
+  entregable Entregable @relation(fields: [entregableId], references: [id], onDelete: Cascade)
+
+  @@index([entregableId])
+  @@index([createdAt])
+}
+
+// =====================================================================
+// =====================================================================
+// M20 — Uso periódico de módulos por colegio (fuente real; sin telemetría inventada)
+// Refs escalares (colegio/módulo) resueltas por CÓDIGO estable; identidad lógica
+// colegio+módulo+periodo (único parcial). Importación Excel/CSV idempotente.
+// =====================================================================
+
+enum FuenteUsoModulo {
+  MANUAL
+  EXCEL
+  CSV
+  INTEGRACION
+}
+
+enum ModoImportacionUso {
+  PARCIAL
+  TODO_O_NADA
+}
+
+enum EstadoImportacionUso {
+  BORRADOR
+  VALIDADA
+  PROCESANDO
+  COMPLETADA
+  COMPLETADA_CON_ERRORES
+  FALLIDA
+  CANCELADA
+}
+
+model UsoModuloPeriodo {
+  id                   String          @id @default(cuid())
+  colegioId            String
+  moduloId             String
+  moduloCode           String // snapshot del código del módulo
+  moduloNombre         String // snapshot del nombre del módulo
+  periodoInicio        DateTime
+  periodoFin           DateTime
+  anio                 Int
+  mes                  Int
+  cantidadUso          Int             @default(0)
+  porcentajeUso        Float?
+  usuariosActivos      Int?
+  totalUsuarios        Int?
+  fuente               FuenteUsoModulo @default(MANUAL)
+  observacion          String?
+  importacionId        String?
+  creadoPorUserId      String?
+  actualizadoPorUserId String?
+  createdAt            DateTime        @default(now())
+  updatedAt            DateTime        @updatedAt
+  deletedAt            DateTime?
+
+  // Identidad lógica: un registro por colegio + módulo + periodo (no eliminado).
+  @@unique([colegioId, moduloId, anio, mes], map: "UsoModuloPeriodo_identidad", where: { deletedAt: null })
+  @@index([colegioId, anio, mes])
+  @@index([moduloId, anio, mes])
+  @@index([anio, mes])
+  @@index([importacionId])
+  @@index([deletedAt])
+}
+
+model ImportacionUsoModulo {
+  id              String               @id @default(cuid())
+  archivoNombre   String
+  tipoArchivo     String // csv | xlsx
+  modo            ModoImportacionUso   @default(PARCIAL)
+  anio            Int
+  mes             Int
+  filasTotales    Int                  @default(0)
+  filasValidas    Int                  @default(0)
+  filasInvalidas  Int                  @default(0)
+  creados         Int                  @default(0)
+  actualizados    Int                  @default(0)
+  omitidos        Int                  @default(0)
+  estado          EstadoImportacionUso @default(BORRADOR)
+  creadoPorUserId String?
+  resumen         Json?
+  createdAt       DateTime             @default(now())
+  updatedAt       DateTime             @updatedAt
+
+  errores ImportacionUsoError[]
+
+  @@index([estado])
+  @@index([createdAt])
+}
+
+model ImportacionUsoError {
+  id            String   @id @default(cuid())
+  importacionId String
+  fila          Int
+  columna       String?
+  valor         String?
+  codigo        String
+  mensaje       String
+  createdAt     DateTime @default(now())
+
+  importacion ImportacionUsoModulo @relation(fields: [importacionId], references: [id], onDelete: Cascade)
+
+  @@index([importacionId])
+}
+
+model ConfiguracionUsoModulo {
+  id                    String   @id @default(cuid())
+  code                  String   @unique @default("DEFAULT")
+  umbralBajoUso         Int      @default(10) // operaciones mínimas para NO considerarse bajo uso
+  porcentajeMinAdopcion Float    @default(30) // % de adopción mínima
+  variacionIncremento   Float    @default(10) // % de variación para considerar incremento
+  variacionReduccion    Float    @default(10) // % de variación para considerar reducción
+  maxBytes              Int      @default(5242880) // 5 MiB
+  maxFilas              Int      @default(5000)
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+}
+
+// =====================================================================
+// M-DIAG-EVO — Evolución automática del diagnóstico desde el avance de inducciones
+// Config administrable (criterio ↔ inducción + reglas por nota). El Diagnostico
+// finalizado permanece INMUTABLE; DiagnosticoVigente evoluciona (sin degradar).
+// =====================================================================
+
+enum OrigenNotaVigente {
+  DIAGNOSTICO
+  AUTOMATICO
+  MANUAL
+}
+
+enum EstadoNotaVigente {
+  VIGENTE
+  REVISION_REQUERIDA
+}
+
+model CriterioInduccionVinculo {
+  id          String    @id @default(cuid())
+  criterioId  String
+  induccionId String
+  activo      Boolean   @default(true)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  deletedAt   DateTime?
+
+  criterio  CriterioDiagnostico      @relation(fields: [criterioId], references: [id], onDelete: Cascade)
+  induccion Induccion                @relation(fields: [induccionId], references: [id], onDelete: Cascade)
+  reglas    CriterioEvolucionRegla[]
+
+  // Un vínculo NO eliminado por criterio+inducción (config duplicada rechazada).
+  @@unique([criterioId, induccionId], map: "CriterioInduccionVinculo_unico", where: { deletedAt: null })
+  @@index([criterioId])
+  @@index([induccionId])
+  @@index([deletedAt])
+}
+
+model CriterioEvolucionRegla {
+  id                       String   @id @default(cuid())
+  vinculoId                String
+  notaCode                 String // calificación objetivo (B/A/AD): debe superar a la inicial
+  requiereTareaIniciada    Boolean  @default(false)
+  requiereTareaCompleta    Boolean  @default(false)
+  requiereReunionRealizada Boolean  @default(false)
+  requiereReporteCompleto  Boolean  @default(false)
+  requiereEvidencia        Boolean  @default(false)
+  requiereConformidad      Boolean  @default(false)
+  createdAt                DateTime @default(now())
+  updatedAt                DateTime @updatedAt
+
+  vinculo CriterioInduccionVinculo @relation(fields: [vinculoId], references: [id], onDelete: Cascade)
+
+  @@unique([vinculoId, notaCode])
+  @@index([vinculoId])
+}
+
+model DiagnosticoVigente {
+  id                  String   @id @default(cuid())
+  colegioId           String   @unique
+  diagnosticoOrigenId String
+  escalaSnapshot      Json
+  rangosSnapshot      Json?
+  valorMaximoEscala   Int
+  puntajeObtenido     Float?
+  puntajeMaximo       Float?
+  porcentaje          Decimal? @db.Decimal(5, 2)
+  nivelCode           String?
+  nivelNombre         String?
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  detalles DiagnosticoVigenteDetalle[]
+  eventos  DiagnosticoEvolucionLog[]
+
+  @@index([nivelCode])
+}
+
+model DiagnosticoVigenteDetalle {
+  id                  String            @id @default(cuid())
+  vigenteId           String
+  criterioCode        String
+  criterioNombre      String
+  moduloCode          String
+  moduloNombre        String
+  pesoCriterio        Int               @default(1)
+  orden               Int               @default(0)
+  notaInicialCode     String
+  notaVigenteCode     String
+  valorVigente        Int               @default(0)
+  origen              OrigenNotaVigente @default(DIAGNOSTICO)
+  estado              EstadoNotaVigente @default(VIGENTE)
+  condicionesResumen  Json? // condiciones cumplidas/pendientes (informativo)
+  ultimaActualizacion DateTime          @default(now())
+
+  vigente DiagnosticoVigente @relation(fields: [vigenteId], references: [id], onDelete: Cascade)
+
+  @@unique([vigenteId, criterioCode])
+  @@index([vigenteId])
+}
+
+model DiagnosticoEvolucionLog {
+  id                 String   @id @default(cuid())
+  vigenteId          String
+  criterioCode       String
+  notaAnterior       String?
+  notaNueva          String
+  motivo             String
+  induccionCode      String?
+  planInduccionId    String?
+  reunionId          String?
+  reporteId          String?
+  disparadoPorUserId String?
+  origenAutomatico   Boolean  @default(true)
+  createdAt          DateTime @default(now())
+
+  vigente DiagnosticoVigente @relation(fields: [vigenteId], references: [id], onDelete: Cascade)
+
+  @@index([vigenteId, createdAt])
+  @@index([criterioCode])
+}
+
+// Resultado de una revisión de colegio: con o sin cambios respecto al diagnóstico base.
+enum ResultadoRevision {
+  SIN_CAMBIOS
+  CON_CAMBIOS
+}
+
+// Registro EXPLÍCITO de una revisión de colegio realizada por un asesor desde el
+// diagnóstico (acción "Finalizar revisión"). Es la ÚNICA fuente de la meta diaria
+// "Revisiones a colegios": NUNCA se infiere de reuniones, borradores ni visitas.
+// Historial inmutable (sin soft delete): todas las revisiones se conservan, aunque
+// el colegio ya haya contado para la meta del día.
+model RevisionColegio {
+  id                         String            @id @default(cuid())
+  colegioId                  String
+  asesorUserId               String
+  // Diagnóstico finalizado que sirvió de base (último vigente al revisar).
+  diagnosticoBaseId          String?
+  // Nuevo diagnóstico finalizado cuando la revisión tuvo cambios (CON_CAMBIOS).
+  diagnosticoNuevoId         String?
+  resultado                  ResultadoRevision
+  cantidadCriteriosRevisados Int               @default(0)
+  cantidadCambios            Int               @default(0)
+  // Valores observados en la revisión (= base si SIN_CAMBIOS; = nuevo si CON_CAMBIOS).
+  porcentajeObservado        Decimal?          @db.Decimal(5, 2)
+  nivelObservadoCode         String?
+  nivelObservadoNombre       String?
+  observacion                String?
+  revisadaAt                 DateTime          @default(now())
+  createdAt                  DateTime          @default(now())
+
+  colegio Colegio @relation(fields: [colegioId], references: [id], onDelete: Restrict)
+  asesor  User    @relation("RevisionColegioAsesor", fields: [asesorUserId], references: [id], onDelete: Restrict)
+
+  @@index([colegioId])
+  @@index([asesorUserId])
+  @@index([revisadaAt])
+  // Conteo de la meta: colegios distintos por asesor y día (revisadaAt en rango Lima).
+  @@index([asesorUserId, revisadaAt])
+  @@index([colegioId, revisadaAt])
+}
+
+// =====================================================================
+// Calendario operativo — pendientes/tareas genéricas con asignación
+// normalizada por asesor (estado individual). Las reuniones
+// reutilizan el modelo Reunion (no se duplican aquí).
+// =====================================================================
+
+enum EstadoActividad {
+  PENDIENTE
+  REALIZADA
+  CANCELADA
+  REPROGRAMADA
+}
+
+enum PrioridadActividad {
+  BAJA
+  MEDIA
+  ALTA
+}
+
+// Pendiente/tarea genérica del calendario. Una actividad puede asignarse a uno,
+// varios o todos los asesores; cada asignado lleva su propio estado.
+model ActividadPendiente {
+  id                      String             @id @default(cuid())
+  titulo                  String
+  descripcion             String?
+  // colegio/inducciones/creador como scalars validados en servicio (mismo patrón
+  // que Reunion.planId / Diagnostico.creadoPorUserId): evita relaciones inversas
+  // en modelos muy referenciados (User/Colegio/PlanInduccion).
+  colegioId               String?
+  prioridad               PrioridadActividad @default(MEDIA)
+  ubicacionEnlace         String?
+  recordatorioMinutos     Int?
+  fechaProgramada         DateTime
+  fin                     DateTime?
+  // Conserva la fecha previa al reprogramar (no se crea un evento adicional).
+  fechaProgramadaAnterior DateTime?
+  creadorUserId           String
+  createdAt               DateTime           @default(now())
+  updatedAt               DateTime           @updatedAt
+  deletedAt               DateTime?
+
+  asignaciones ActividadAsignacion[]
+  inducciones  ActividadInduccion[]
+
+  @@index([colegioId])
+  @@index([creadorUserId])
+  @@index([fechaProgramada])
+  @@index([deletedAt])
+}
+
+// Asignación normalizada (una fila por asesor) con estado y cumplimiento individuales.
+model ActividadAsignacion {
+  id           String          @id @default(cuid())
+  actividadId  String
+  userId       String
+  estado       EstadoActividad @default(PENDIENTE)
+  completadaAt DateTime?
+  createdAt    DateTime        @default(now())
+  updatedAt    DateTime        @updatedAt
+
+  actividad ActividadPendiente @relation(fields: [actividadId], references: [id], onDelete: Cascade)
+
+  @@unique([actividadId, userId])
+  @@index([userId, estado])
+  @@index([actividadId])
+}
+
+// Inducciones (del plan) relacionadas con una actividad pendiente (mismo colegio).
+model ActividadInduccion {
+  id              String   @id @default(cuid())
+  actividadId     String
+  planInduccionId String
+  createdAt       DateTime @default(now())
+
+  actividad ActividadPendiente @relation(fields: [actividadId], references: [id], onDelete: Cascade)
+
+  @@unique([actividadId, planInduccionId])
+  @@index([planInduccionId])
+}
+
+// Configuración dedicada del umbral diario de cumplimiento (reuniones
+// realizadas). Singleton por `code` (mismo patrón que ConfiguracionUsoModulo).
+model ConfiguracionCumplimiento {
+  id           String   @id @default(cuid())
+  code         String   @unique @default("DEFAULT")
+  umbralDiario Int      @default(4)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
 }

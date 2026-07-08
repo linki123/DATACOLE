@@ -18,10 +18,6 @@ function optStr(fd: FormData, k: string): string | undefined {
   const v = str(fd, k);
   return v === "" ? undefined : v;
 }
-function checkbox(fd: FormData, k: string): boolean {
-  const v = fd.get(k);
-  return v === "on" || v === "true";
-}
 function invalid(issues: Parameters<typeof zodFieldErrors>[0]): ActionResult {
   return { ok: false, error: { code: "VALIDATION", message: "Revisa los campos.", fieldErrors: zodFieldErrors(issues) } };
 }
@@ -37,7 +33,6 @@ export async function crearAcuerdoAction(_p: ActionResult | undefined, fd: FormD
     descripcion: str(fd, "descripcion"),
     responsableUserId: optStr(fd, "responsableUserId"),
     fechaLimite: optStr(fd, "fechaLimite"),
-    requiereTicket: checkbox(fd, "requiereTicket"),
   });
   if (!parsed.success) return invalid(parsed.error.issues);
   try {
@@ -54,7 +49,6 @@ export async function actualizarAcuerdoAction(_p: ActionResult | undefined, fd: 
     descripcion: str(fd, "descripcion"),
     responsableUserId: optStr(fd, "responsableUserId"),
     fechaLimite: optStr(fd, "fechaLimite"),
-    requiereTicket: checkbox(fd, "requiereTicket"),
   });
   if (!parsed.success) return invalid(parsed.error.issues);
   try {

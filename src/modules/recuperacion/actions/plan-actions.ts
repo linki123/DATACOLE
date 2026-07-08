@@ -4,15 +4,15 @@ import { revalidatePath } from "next/cache";
 import { failFromError, zodFieldErrors } from "@/lib/action-helpers";
 import {
   agregarInduccionSchema,
-  avanceSchema,
   cambiarEstadoSchema,
+  comentarioSchema,
+  completadoSchema,
   planUpdateSchema,
-  tareaOperativaSchema,
   tareaSchema,
 } from "@/modules/recuperacion/schemas/plan-schema";
 import * as service from "@/modules/recuperacion/services/plan-service";
-import { registrarReporte } from "@/modules/recuperacion/services/reporte-induccion-service";
-import { reporteInduccionSchema } from "@/modules/recuperacion/schemas/reporte-induccion-schema";
+import { registrarEvidencia } from "@/modules/recuperacion/services/reporte-induccion-service";
+import { evidenciaInduccionSchema } from "@/modules/recuperacion/schemas/evidencia-induccion-schema";
 import type { ActionResult } from "@/types";
 
 function str(fd: FormData, k: string): string {
@@ -35,12 +35,6 @@ function readTarea(fd: FormData) {
     titulo: str(fd, "titulo"),
     descripcion: optStr(fd, "descripcion"),
     peso: str(fd, "peso"),
-    estadoTareaId: optStr(fd, "estadoTareaId"),
-    responsableUserId: optStr(fd, "responsableUserId"),
-    acuerdos: optStr(fd, "acuerdos"),
-    proximaAccion: optStr(fd, "proximaAccion"),
-    proximaFecha: optStr(fd, "proximaFecha"),
-    observaciones: optStr(fd, "observaciones"),
   });
 }
 
@@ -60,22 +54,16 @@ export async function actualizarPlanAction(_p: ActionResult | undefined, fd: For
   return okPlan(id);
 }
 
-export async function registrarReporteAction(_p: ActionResult | undefined, fd: FormData): Promise<ActionResult> {
+export async function registrarEvidenciaAction(_p: ActionResult | undefined, fd: FormData): Promise<ActionResult> {
   const planId = str(fd, "planId");
-  const parsed = reporteInduccionSchema.safeParse({
+  const parsed = evidenciaInduccionSchema.safeParse({
     planInduccionId: str(fd, "planInduccionId"),
-    registroHelpdesk: optStr(fd, "registroHelpdesk"),
-    capturaUrl: optStr(fd, "capturaUrl"),
-    grabacionUrl: optStr(fd, "grabacionUrl"),
-    acuerdosCierre: optStr(fd, "acuerdosCierre"),
-    proximaAccion: str(fd, "proximaAccion"),
-    proximaFecha: str(fd, "proximaFecha"),
-    observaciones: optStr(fd, "observaciones"),
-    cerrar: fd.get("cerrar") === "on" || fd.get("cerrar") === "true",
+    comentario: str(fd, "comentario"),
+    enlace: optStr(fd, "enlace"),
   });
   if (!parsed.success) return invalid(parsed.error.issues);
   try {
-    await registrarReporte(parsed.data);
+    await registrarEvidencia(parsed.data);
   } catch (e) {
     return failFromError(e);
   }
@@ -140,31 +128,27 @@ export async function actualizarTareaAction(_p: ActionResult | undefined, fd: Fo
   return okPlan(planId);
 }
 
-export async function actualizarTareaOperativaAction(_p: ActionResult | undefined, fd: FormData): Promise<ActionResult> {
+/** Marca/desmarca un criterio (checklist). El autor se toma de la sesión en el servicio. */
+export async function cambiarCompletadoAction(_p: ActionResult | undefined, fd: FormData): Promise<ActionResult> {
   const planId = str(fd, "planId");
-  const parsed = tareaOperativaSchema.safeParse({
-    estadoTareaId: optStr(fd, "estadoTareaId"),
-    responsableUserId: optStr(fd, "responsableUserId"),
-    acuerdos: optStr(fd, "acuerdos"),
-    proximaAccion: optStr(fd, "proximaAccion"),
-    proximaFecha: optStr(fd, "proximaFecha"),
-    observaciones: optStr(fd, "observaciones"),
-  });
+  const raw = str(fd, "completado");
+  const parsed = completadoSchema.safeParse({ completado: raw === "true" || raw === "on" });
   if (!parsed.success) return invalid(parsed.error.issues);
   try {
-    await service.actualizarTareaOperativa(str(fd, "tareaId"), parsed.data);
+    await service.cambiarCompletado(str(fd, "tareaId"), parsed.data.completado);
   } catch (e) {
     return failFromError(e);
   }
   return okPlan(planId);
 }
 
-export async function cambiarAvanceAction(_p: ActionResult | undefined, fd: FormData): Promise<ActionResult> {
+/** Edita el comentario de un criterio (no borra el comentario al desmarcar). */
+export async function cambiarComentarioAction(_p: ActionResult | undefined, fd: FormData): Promise<ActionResult> {
   const planId = str(fd, "planId");
-  const parsed = avanceSchema.safeParse({ avance: str(fd, "avance") });
+  const parsed = comentarioSchema.safeParse({ comentario: optStr(fd, "comentario") });
   if (!parsed.success) return invalid(parsed.error.issues);
   try {
-    await service.cambiarAvance(str(fd, "tareaId"), parsed.data.avance);
+    await service.cambiarComentario(str(fd, "tareaId"), parsed.data.comentario);
   } catch (e) {
     return failFromError(e);
   }

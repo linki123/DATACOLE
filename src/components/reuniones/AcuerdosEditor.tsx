@@ -37,8 +37,7 @@ function Campos({ a, usuarios }: { a?: AcuerdoEnReunion; usuarios: Usuario[] }) 
           {usuarios.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
         </select>
       </label>
-      <label className="text-xs">Fecha límite<input name="fechaLimite" type="date" defaultValue={a?.fechaLimite ? new Date(a.fechaLimite).toISOString().slice(0, 10) : ""} className={`${fieldControlClass} block w-full`} /></label>
-      <label className="flex items-center gap-1 text-sm sm:col-span-2"><input type="checkbox" name="requiereTicket" defaultChecked={a?.requiereTicket ?? false} /> Requiere ticket</label>
+      <label className="text-xs sm:col-span-2">Fecha límite<input name="fechaLimite" type="date" defaultValue={a?.fechaLimite ? new Date(a.fechaLimite).toISOString().slice(0, 10) : ""} className={`${fieldControlClass} block w-full`} /></label>
     </div>
   );
 }
@@ -52,8 +51,7 @@ function AcuerdoRow({ reunionId, a, usuarios }: { reunionId: string; a: AcuerdoE
       <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
         <span className="font-medium">{a.descripcion}</span>
         <span className="flex items-center gap-2 text-xs text-zinc-500">
-          {ESTADO_LABEL[a.estado]}{a.responsableNombre ? ` · ${a.responsableNombre}` : ""}{a.requiereTicket ? " · requiere ticket" : ""}
-          {a.ticketId ? <a href={`/tickets/${a.ticketId}`} className="underline">ticket</a> : null}
+          {ESTADO_LABEL[a.estado]}{a.responsableNombre ? ` · ${a.responsableNombre}` : ""}
         </span>
       </div>
       <div className="flex flex-wrap items-center gap-2">

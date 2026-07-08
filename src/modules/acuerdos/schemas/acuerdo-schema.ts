@@ -5,7 +5,6 @@ export const acuerdoCreateSchema = z.object({
   descripcion: z.string().trim().min(1, "La descripción es obligatoria.").max(2000),
   responsableUserId: z.string().trim().optional(),
   fechaLimite: z.string().trim().max(40).optional(),
-  requiereTicket: z.coerce.boolean(),
 });
 export type AcuerdoCreateInput = z.infer<typeof acuerdoCreateSchema>;
 

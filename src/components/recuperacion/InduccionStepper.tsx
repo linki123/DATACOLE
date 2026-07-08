@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { InduccionEstadoBadge } from "@/components/recuperacion/InduccionEstadoBadge";
 import type { EstadoInduccion } from "@/modules/recuperacion/induccion-estado";
+import { enlaceInduccion } from "@/modules/recuperacion/navegacion";
 
 export type PasoInduccion = { id: string; nombre: string; estado: EstadoInduccion; progreso: number };
 
@@ -16,7 +17,7 @@ export function InduccionStepper({ planId, inducciones, selectedId }: { planId: 
   const router = useRouter();
 
   function seleccionar(id: string) {
-    router.replace(`/recuperacion/${planId}?induccion=${id}`, { scroll: false });
+    router.replace(enlaceInduccion(planId, id), { scroll: false });
     // Mueve el foco al contenido sin saltar el scroll.
     requestAnimationFrame(() => document.getElementById("ficha-induccion")?.focus({ preventScroll: true }));
   }

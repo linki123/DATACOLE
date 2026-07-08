@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import type { DbClient } from "@/lib/db";
 import type { EstadoReporteInduccion } from "@/generated/prisma/client";
+import { estadoReporteCard, type ReporteCardEstado } from "@/modules/recuperacion/reporte-estado";
 
 type Restrict = { restrictToAsesorProfileId?: string };
 
@@ -33,6 +34,7 @@ export type ReporteWriteData = {
   observaciones: string | null;
   estado: EstadoReporteInduccion;
   creadoPorUserId: string | null;
+  reunionId: string | null;
 };
 
 /** Verifica que la inducción exista y pertenezca a un plan ACCESIBLE (aislamiento del asesor). */
@@ -61,6 +63,41 @@ export async function getPlanInduccionAccesible(
 export async function createReporte(db: DbClient, data: ReporteWriteData): Promise<{ id: string }> {
   return db.reporteInduccion.create({ data, select: { id: true } });
 }
+
+export type TarjetaReporte = {
+  reunionId: string;
+  fecha: Date;
+  resultado: string | null;
+  estado: ReporteCardEstado;
+  faltantes: string[];
+  reporteId: string | null;
+};
+
+/** Una tarjeta por reunión REALIZADA vinculada a la inducción, con el estado de su reporte. */
+export async function getTarjetasReporte(planInduccionId: string, db: DbClient = prisma): Promise<TarjetaReporte[]> {
+  const realizadas = await db.reunionInduccion.findMany({
+    where: { planInduccionId, reunion: { estado: "REALIZADA", deletedAt: null } },
+    select: { reunion: { select: { id: true, fecha: true, resultado: true } } },
+    orderBy: { reunion: { fecha: "desc" } },
+  });
+  const ids = realizadas.map((r) => r.reunion.id);
+  const reportes = ids.length
+    ? await db.reporteInduccion.findMany({
+        where: { planInduccionId, reunionId: { in: ids }, deletedAt: null },
+        orderBy: { createdAt: "desc" },
+        select: { id: true, reunionId: true, responsableUserId: true, registroHelpdesk: true, capturaUrl: true, grabacionUrl: true, acuerdosCierre: true, proximaAccion: true, proximaFecha: true },
+      })
+    : [];
+  const porReunion = new Map<string, (typeof reportes)[number]>();
+  for (const r of reportes) if (r.reunionId && !porReunion.has(r.reunionId)) porReunion.set(r.reunionId, r);
+
+  return realizadas.map((rr) => {
+    const rep = porReunion.get(rr.reunion.id) ?? null;
+    const { estado, faltantes } = estadoReporteCard(rep);
+    return { reunionId: rr.reunion.id, fecha: rr.reunion.fecha, resultado: rr.reunion.resultado, estado, faltantes, reporteId: rep?.id ?? null };
+  });
+}
+
 
 /** Campos del último reporte (para validar evidencia mínima / estado). */
 export async function latestReporteCampos(

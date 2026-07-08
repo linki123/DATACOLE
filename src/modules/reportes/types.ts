@@ -1,5 +1,5 @@
 /** Tipos de reporte soportados (Fase 10). */
-export const REPORTE_TIPOS = ["colegios", "diagnosticos", "recuperacion", "crm", "tickets", "ejecutivo"] as const;
+export const REPORTE_TIPOS = ["colegios", "diagnosticos", "recuperacion", "crm", "ejecutivo"] as const;
 export type ReporteTipo = (typeof REPORTE_TIPOS)[number];
 
 export const REPORTE_FORMATOS = ["pdf", "xlsx"] as const;
@@ -8,9 +8,8 @@ export type ReporteFormato = (typeof REPORTE_FORMATOS)[number];
 export const REPORTE_LABEL: Record<ReporteTipo, string> = {
   colegios: "Colegios",
   diagnosticos: "Diagnósticos",
-  recuperacion: "Recuperación",
+  recuperacion: "Ruta de Inducciones",
   crm: "CRM (contactos, reuniones, acuerdos)",
-  tickets: "Tickets y SLA",
   ejecutivo: "Ejecutivo",
 };
 

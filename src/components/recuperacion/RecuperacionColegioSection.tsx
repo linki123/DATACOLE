@@ -10,14 +10,14 @@ export async function RecuperacionColegioSection({ colegioId }: { colegioId: str
   return (
     <section className="flex flex-col gap-3">
       <div className="flex items-center justify-between">
-        <h2 className="text-lg font-medium">Recuperación</h2>
-        <Link href={`/recuperacion?colegioId=${colegioId}`} className="text-xs underline text-zinc-600 dark:text-zinc-400">
-          Ver en matriz
+        <h2 className="text-lg font-medium">Ruta de Inducciones</h2>
+        <Link href={`/recuperacion?q=${encodeURIComponent(colegioId)}`} className="text-xs underline text-zinc-600 dark:text-zinc-400">
+          Ver listado
         </Link>
       </div>
       {planes.length === 0 ? (
         <p className="text-sm text-zinc-500">
-          No hay planes. Se generan desde un diagnóstico finalizado con nivel Regular o Crítico.
+          Aún no hay ruta de inducciones. Cada colegio tiene una única ruta vigente, creada automáticamente al registrarlo.
         </p>
       ) : (
         <ul className="flex flex-col gap-2">

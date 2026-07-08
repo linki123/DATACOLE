@@ -9,10 +9,12 @@ import {
   agregarParticipanteContacto,
   agregarParticipanteUsuario,
   cancelarReunion,
+  confirmarReunion,
   crearReunion,
   quitarParticipanteContacto,
   quitarParticipanteUsuario,
   realizarReunion,
+  reprogramarReunion,
 } from "@/modules/reuniones/services/reunion-service";
 import type { ActionResult } from "@/types";
 
@@ -88,8 +90,34 @@ export async function realizarReunionAction(_p: ActionResult | undefined, fd: Fo
 
 export async function cancelarReunionAction(_p: ActionResult | undefined, fd: FormData): Promise<ActionResult> {
   const id = str(fd, "id");
+  const motivo = str(fd, "motivo");
+  if (!motivo) return { ok: false, error: { code: "VALIDATION", message: "Indica el motivo de la cancelación." } };
   try {
-    await cancelarReunion(id);
+    await cancelarReunion(id, motivo);
+  } catch (e) {
+    return failFromError(e);
+  }
+  return ok(id);
+}
+
+export async function confirmarReunionAction(_p: ActionResult | undefined, fd: FormData): Promise<ActionResult> {
+  const id = str(fd, "id");
+  try {
+    await confirmarReunion(id, optStr(fd, "observacion"));
+  } catch (e) {
+    return failFromError(e);
+  }
+  return ok(id);
+}
+
+export async function reprogramarReunionAction(_p: ActionResult | undefined, fd: FormData): Promise<ActionResult> {
+  const id = str(fd, "id");
+  const fechaNueva = str(fd, "fecha");
+  const motivo = str(fd, "motivo");
+  if (!fechaNueva) return { ok: false, error: { code: "VALIDATION", message: "Indica la nueva fecha." } };
+  if (!motivo) return { ok: false, error: { code: "VALIDATION", message: "El motivo de la reprogramación es obligatorio." } };
+  try {
+    await reprogramarReunion(id, fechaNueva, motivo);
   } catch (e) {
     return failFromError(e);
   }

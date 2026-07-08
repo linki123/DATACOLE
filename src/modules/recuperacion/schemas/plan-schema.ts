@@ -23,28 +23,19 @@ export const agregarInduccionSchema = z.object({
 
 export const cambiarEstadoSchema = z.object({ estado: z.enum(["EN_PROGRESO", "CERRADO", "CANCELADO"]) });
 
+// Criterio (estructura, jefatura): SOLO título, descripción y peso. Sin campos operativos
+// (estado/responsable/fechas/acuerdos/observaciones se eliminaron del criterio).
 export const tareaSchema = z.object({
   titulo: z.string().trim().min(1, "El título es obligatorio.").max(200),
   descripcion: optionalText(2000),
   peso: z.coerce.number().int().min(1, "El peso debe ser al menos 1.").max(1000),
-  estadoTareaId: z.string().trim().optional(),
-  responsableUserId: z.string().trim().optional(),
-  acuerdos: optionalText(2000),
-  proximaAccion: optionalText(500),
-  proximaFecha: optionalDate,
-  observaciones: optionalText(2000),
 });
 export type TareaInput = z.infer<typeof tareaSchema>;
 
-/** Campos OPERATIVOS de una tarea (lo que el asesor puede editar: NO título/peso/orden). */
-export const tareaOperativaSchema = z.object({
-  estadoTareaId: z.string().trim().optional(),
-  responsableUserId: z.string().trim().optional(),
-  acuerdos: optionalText(2000),
-  proximaAccion: optionalText(500),
-  proximaFecha: optionalDate,
-  observaciones: optionalText(2000),
-});
-export type TareaOperativaInput = z.infer<typeof tareaOperativaSchema>;
+// Marcar/desmarcar un criterio (checklist). El autor se toma de la sesión.
+export const completadoSchema = z.object({ completado: z.boolean() });
+export type CompletadoInput = z.infer<typeof completadoSchema>;
 
-export const avanceSchema = z.object({ avance: z.coerce.number().int().min(0, "Mínimo 0.").max(100, "Máximo 100.") });
+// Comentario opcional del criterio (autor y fecha de edición se generan automáticamente).
+export const comentarioSchema = z.object({ comentario: optionalText(2000) });
+export type ComentarioInput = z.infer<typeof comentarioSchema>;

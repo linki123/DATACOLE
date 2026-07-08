@@ -1,4 +1,5 @@
-export type EstadoReunion = "PROGRAMADA" | "REALIZADA" | "CANCELADA";
+export type { EstadoReunion } from "@/generated/prisma/client";
+import type { EstadoReunion } from "@/generated/prisma/client";
 
 export type ReunionListItem = {
   id: string;
@@ -19,8 +20,6 @@ export type AcuerdoEnReunion = {
   responsableUserId: string | null;
   responsableNombre: string | null;
   fechaLimite: Date | null;
-  requiereTicket: boolean;
-  ticketId: string | null;
 };
 
 export type ReunionDetail = {

@@ -24,23 +24,11 @@ function tablasEjecutivo(data: DashboardData, carga: ReporteTabla): ReporteTabla
       { indicador: "Colegios sin asesor", valor: data.colegios.sinAsignar },
       { indicador: "Colegios sin diagnóstico", valor: data.diagnostico.sinDiagnostico },
       { indicador: "Diagnósticos finalizados (periodo)", valor: data.diagnostico.finalizadosPeriodo },
-      { indicador: "Planes activos", valor: data.recuperacion.activos },
-      { indicador: "Planes atrasados", valor: data.recuperacion.atrasados },
-      { indicador: "Tareas vencidas", valor: data.recuperacion.tareasVencidas },
+      { indicador: "Rutas de inducciones activas", valor: data.recuperacion.activos },
+      { indicador: "Rutas atrasadas", valor: data.recuperacion.atrasados },
+      { indicador: "Criterios de inducción pendientes", valor: data.recuperacion.criteriosPendientes },
       { indicador: "Acuerdos vencidos", valor: data.crm.acuerdosVencidos },
       { indicador: "Reuniones próximas", valor: data.crm.reunionesProximas },
-      { indicador: "Tickets sin responsable", valor: data.tickets.sinResponsable },
-      { indicador: "Tickets vencidos", valor: data.tickets.vencidos },
-      {
-        indicador: "Cumplimiento resolución (periodo)",
-        valor: `${data.tickets.cumplimientoResolucion.cumplidos}/${data.tickets.cumplimientoResolucion.total}`,
-      },
-      {
-        indicador: "Cumplimiento 1.ª respuesta (periodo)",
-        valor: `${data.tickets.cumplimientoPrimeraRespuesta.cumplidos}/${data.tickets.cumplimientoPrimeraRespuesta.total}`,
-      },
-      { indicador: "Promedio resolución (h)", valor: data.tickets.promedioResolucionHoras ?? "—" },
-      { indicador: "Promedio 1.ª respuesta (h)", valor: data.tickets.promedioPrimeraRespuestaHoras ?? "—" },
     ],
   };
   const conteo = (titulo: string, datos: { etiqueta: string; total: number }[]): ReporteTabla => ({
@@ -54,7 +42,6 @@ function tablasEjecutivo(data: DashboardData, carga: ReporteTabla): ReporteTabla
   return [
     kpis,
     conteo("Distribución de salud (último diagnóstico)", data.diagnostico.distribucionNivelActual),
-    conteo("Tickets por estado", data.tickets.porEstado),
     conteo("Colegios por estado", data.colegios.porEstado),
     carga,
   ];
@@ -83,9 +70,6 @@ export async function getReporte(tipo: ReporteTipo, filtros: DashboardFiltros): 
       break;
     case "crm":
       tablas = await repo.reporteCrm(prisma, scope, filtros, limit);
-      break;
-    case "tickets":
-      tablas = await repo.reporteTickets(prisma, scope, filtros, limit);
       break;
     case "ejecutivo": {
       const data = await computeDashboard(scope, filtros);

@@ -59,7 +59,14 @@ Dashboard y Tablas:
 
 # Objetivo del Sistema
 Crear una plataforma interna corporativa unificada que funcione como:
-CRM operativo + Sistema de recuperación + Mesa de acuerdos/tickets + Dashboard BI
+CRM operativo + Diagnóstico/Revisiones + **Ruta de Inducciones** + Dashboard BI
+
+> **Alcance actualizado (2026-06-25):** el producto se centra en **colegios, diagnóstico, revisiones, Ruta de
+> Inducciones, calendario, reuniones, pendientes, metas, uso de módulos e historial/progreso**. El módulo
+> antes llamado «Recuperación» se renombró a **Ruta de Inducciones** (un único plan vigente por colegio,
+> creado automáticamente). El **soporte operativo** (Consultas/Incidencias/Bloqueos) y la **ticketera/SLA**
+> se **retiraron**: el sistema **no** es helpdesk ni ticketera. Las referencias a tickets/SLA en este
+> documento quedan como contexto histórico.
 
 El sistema debe permitir que un rol gerencial responda en menos de 3 minutos:
 - Qué colegios están en estado crítico.
@@ -67,7 +74,7 @@ El sistema debe permitir que un rol gerencial responda en menos de 3 minutos:
 - Qué asesor atiende a cada colegio.
 - Qué módulos de software se usan poco en cada institución.
 - Qué acuerdos de reuniones están pendientes.
-- Qué tickets vencieron el día de hoy.
+- Qué rutas de inducciones están atrasadas.
 - Qué colegios no tienen un asesor asignado.
 - Qué acciones correctivas automatizadas se deben tomar.
 
@@ -191,9 +198,26 @@ Visualizaciones requeridas:
 
 ---
 
-# Planes de Recuperación Automatizados
-- Trigger: Cuando un colegio cae en estado "Crítico" o "Regular" tras un diagnóstico, el sistema exige o automatiza la apertura de un Plan de Recuperación.
-- Contenido del Plan: Asesor responsable, Fecha de inicio, Fecha objetivo, Progreso ponderado de avance (%), y submódulos de Inducciones, Tareas y Evidencias requeridas para mitigar el Churn.
+# Ruta de Inducciones (antes «Planes de Recuperación Automatizados»)
+- Nombre visible: **Ruta de Inducciones**. Cada colegio tiene **una única ruta vigente**, creada
+  **automáticamente al registrarlo** (y enlazada, sin duplicar, al finalizar un diagnóstico). No existe
+  generación manual; una restricción garantiza un solo plan vigente por colegio.
+- Contenido: Asesor responsable, Fecha de inicio, Fecha objetivo, Progreso de avance (%), e **Inducciones**
+  que agrupan **Criterios** (checklist).
+- **Criterios (checklist) por inducción**: cada criterio muestra únicamente su **casilla de completado**, su
+  **nombre**, un **comentario** opcional y la **fecha/hora de la última edición** (automática). Internamente
+  guarda el **usuario autenticado** que editó. Al marcar se fija fecha+autor; al desmarcar se reabre **sin
+  borrar el comentario**. El comentario se guarda al perder el foco o con un botón, con confirmación
+  «Guardado». **No** existen por criterio: avance %, estado manual, responsable, próxima fecha, próxima
+  acción, acuerdos, observaciones ni evidencias (retirados). No hay selector de responsable: el autor es el
+  de la sesión.
+- **Progreso automático** (no editable): por inducción = criterios completados / total × 100 (estado derivado
+  PENDIENTE/EN_PROGRESO/COMPLETADA); por colegio = todos los criterios completados / total × 100.
+- **Aprovisionamiento automático**: al crear el colegio se generan, de forma transaccional e idempotente, su
+  espacio de diagnóstico, su única Ruta, sus inducciones y los criterios de cada inducción desde la plantilla
+  oficial. No hay botón para crearlos manualmente; no se crea `RevisionColegio`.
+- Vista principal por bloques colapsables por colegio (estado, avance, asesor, próxima acción y conteos de
+  inducciones pendientes/en proceso/completadas); el detalle muestra cada inducción con su checklist.
 
 ---
 
@@ -203,14 +227,11 @@ Cada interacción con el cliente debe ser registrada de forma estructurada:
 
 ---
 
-# Ticketera de Acuerdos y Reglas de SLA
-- Cada minuta de reunión puede disparar compromisos operativos que se transforman en Tickets.
-- Automatización del SLA: `fecha_limite` se calcula automáticamente en el backend como `fecha_creacion + 24 horas`.
-- Ciclo de Vida Dinámico del SLA:
-  * De 0 a 20 horas de creación: Estado "Pendiente".
-  * De 20 a 24 horas de creación: Estado "Por vencer".
-  * Más de 24 horas transcurridas sin cierre: Estado "Vencido".
-- Regla de Cierre: Para transicionar un ticket a "Completado", el sistema obliga a registrar el usuario que cierra, la fecha/hora exacta, un comentario justificativo y una URL/archivo de Evidencia digital.
+# (Retirado) Ticketera de Acuerdos y Reglas de SLA
+> **Eliminado del producto el 2026-06-25.** El soporte operativo (Consultas/Incidencias/Bloqueos) y la mesa
+> de tickets con SLA se retiraron por completo (rutas, módulos, permisos, métricas, alertas, datos). El
+> sistema **no** es helpdesk ni ticketera. Las reuniones y sus **acuerdos** se conservan, pero un acuerdo ya
+> **no** genera tickets. Esta sección se mantiene solo como contexto histórico.
 
 ---
 
@@ -280,3 +301,46 @@ sistema-gestion-colegios/
 │   │   └── utils.ts
 │   ├── hooks/
 │   └── types/
+
+---
+
+## Calendario operativo y cumplimiento diario (requisito)
+
+El sistema incluye un **calendario operativo** (`/agenda`) como centro del trabajo diario y `/mi-jornada` como
+inicio del asesor.
+
+- **Calendario personal por usuario**, tipo Google Calendar, con vistas **Día / Semana / Mes / Agenda**, botón
+  **Hoy**, navegación anterior/siguiente, selección de fecha, creación al pulsar un espacio, **arrastrar para
+  reprogramar** y panel/drawer para crear y editar. En móvil se usa una **agenda vertical por día**. Colores por
+  tipo y estado.
+- **Tipos de actividad**: **reunión** (reutiliza `Reunion`/`ReunionInduccion` y sus estados; no se duplica su
+  lógica) y **pendiente/tarea genérica** (entidad nueva). El calendario tiene **únicamente** estos dos tipos
+  (las llamadas de coordinación se retiraron por completo el 2026-06-25). Cada actividad distingue creador,
+  asignado(s), colegio, fecha de creación, fecha programada y fecha real de cumplimiento.
+- **Propiedad y aislamiento**: un asesor solo ve y gestiona sus actividades y sus colegios. La autorización se
+  aplica **en servidor**. La **jefatura autorizada** puede seleccionar uno o varios asesores (checklist),
+  superponer sus calendarios y **crear actividades para uno, varios o todos** los asesores. La asignación es
+  **normalizada** (tabla de asignación, no IDs separados por comas); cuando una actividad se asigna a varias
+  personas, **cada una tiene su propio estado** (completar para una no la completa para las demás) y las métricas
+  se atribuyen individualmente.
+- **Estados**: `PENDIENTE`, `CONFIRMADA` (reuniones), `REALIZADA`, `REPROGRAMADA`, `CANCELADA` y `VENCIDA`
+  (derivado: una actividad pasada que sigue pendiente se muestra vencida). Reprogramar conserva la fecha anterior
+  y **no** crea un evento adicional para las métricas.
+- **Métrica de cumplimiento diario**: sin máximo. Cuentan **solo** reuniones marcadas como
+  **realizadas** (cada una una vez; una reunión con varias inducciones cuenta una vez); atribución al asesor que
+  la realizó; zona horaria **America/Lima**; una actividad registrada retroactivamente cuenta en su **fecha real**;
+  los pendientes genéricos **no** cuentan. El **umbral mínimo es configurable** desde la interfaz e inicia en **4**:
+  `realizadas ≥ umbral → Bueno`, `1..umbral-1 → En progreso`, `0 → Requiere atención`. Se conservan por separado
+  los indicadores **programadas para hoy**, **agendadas hoy** y **realizadas hoy** (la calificación usa
+  *realizadas hoy*).
+- **Inicio del asesor (`/mi-jornada`)**: siguiente actividad, trabajo de hoy (reuniones, pendientes,
+  realizadas), "requiere atención" (vencidas, sin confirmar, reportes pendientes, reprogramadas, soporte),
+  progreso diario (realizadas hoy + estado) y acciones rápidas. No muestra estadísticas globales al asesor.
+- **Metas diarias oficiales**: las únicas son **Reuniones agendadas** (mín. **4**/día) y **Revisiones a
+  colegios** (mín. **15** colegios distintos/día). Una **revisión** es un registro EXPLÍCITO creado solo con la
+  acción «Finalizar revisión» del diagnóstico (entidad `RevisionColegio`): **no** se cuenta por abrir el
+  diagnóstico, guardar borrador, visitar la ficha, agendar/realizar una reunión ni por sugerencias
+  automáticas. Si no hubo cambios se registra una revisión *sin cambios* (se conserva el último diagnóstico y
+  no se crea una copia); si hubo cambios se finaliza un nuevo diagnóstico. Ambos resultados cuentan, una sola
+  vez por colegio, asesor y día (America/Lima); el historial conserva todas las revisiones. La meta de
+  *Revisiones a colegios* se calcula desde `RevisionColegio`, **nunca** desde reuniones.

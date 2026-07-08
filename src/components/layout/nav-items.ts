@@ -4,10 +4,15 @@ import { hasPermission, type CurrentUser } from "@/lib/rbac";
 export type NavIconKey =
   | "dashboard"
   | "colegios"
+  | "diagnostico"
+  | "historial"
   | "asesores"
   | "recuperacion"
-  | "tickets"
+  | "agenda"
   | "reportes"
+  | "metas"
+  | "uso"
+  | "entregables"
   | "alertas"
   | "usuarios"
   | "configuracion"
@@ -24,30 +29,43 @@ export type NavGroup = { title: string; items: NavLink[] };
  * omite. La autorización real sigue verificándose en cada Server Action / página.
  */
 export function buildNavGroups(user: CurrentUser, noLeidas: number): NavGroup[] {
+  // Navegación por grupos funcionales (divulgación por área). Adaptada a permisos:
+  // un grupo sin elementos visibles se omite. Sin rutas inexistentes ni cambios de permiso.
   const groups: NavGroup[] = [
     {
-      title: "Operación",
+      title: "Inicio",
       items: [
-        { href: "/dashboard", label: "Dashboard", iconKey: "dashboard" },
-        ...(hasPermission(user, "colegios.ver") ? [link("/colegios", "Colegios", "colegios")] : []),
-        ...(hasPermission(user, "asesores.ver") ? [link("/asesores", "Asesores", "asesores")] : []),
-        ...(hasPermission(user, "recuperacion.ver") ? [link("/recuperacion", "Recuperación", "recuperacion")] : []),
-      ],
-    },
-    {
-      title: "Soporte",
-      items: [
-        ...(hasPermission(user, "tickets.ver") ? [link("/tickets", "Tickets", "tickets")] : []),
+        // Jefatura → Dashboard ejecutivo; el resto (asesor) → su jornada operativa.
+        hasPermission(user, "dashboard.ejecutivo.ver")
+          ? { href: "/dashboard", label: "Dashboard", iconKey: "dashboard" as const }
+          : { href: "/mi-jornada", label: "Mi jornada", iconKey: "dashboard" as const },
+        ...(hasPermission(user, "agenda.ver") ? [link("/agenda", "Calendario", "agenda")] : []),
         ...(hasPermission(user, "notificaciones.ver") ? [{ href: "/alertas", label: "Alertas", iconKey: "alertas" as const, badge: noLeidas > 0 ? noLeidas : undefined }] : []),
       ],
     },
     {
+      title: "Colegios",
+      // Los diagnósticos también se abren desde la ficha del colegio; estos accesos son atajos.
+      items: [
+        ...(hasPermission(user, "colegios.ver") ? [link("/colegios", "Colegios", "colegios")] : []),
+        ...(hasPermission(user, "diagnosticos.ver") ? [link("/diagnosticos", "Diagnóstico de uso", "diagnostico")] : []),
+        ...(hasPermission(user, "diagnosticos.ver") ? [link("/diagnosticos/historial", "Historial de diagnósticos", "historial")] : []),
+        ...(hasPermission(user, "recuperacion.ver") ? [link("/recuperacion", "Ruta de Inducciones", "recuperacion")] : []),
+      ],
+    },
+    {
       title: "Análisis",
-      items: [...(hasPermission(user, "reportes.exportar") ? [link("/reportes", "Reportes", "reportes")] : [])],
+      items: [
+        ...(hasPermission(user, "metas.ver") ? [link("/metas", "Metas", "metas")] : []),
+        ...(hasPermission(user, "uso_modulos.ver") ? [link("/uso-modulos", "Uso de módulos", "uso")] : []),
+        ...(hasPermission(user, "reportes.exportar") ? [link("/reportes", "Reportes", "reportes")] : []),
+      ],
     },
     {
       title: "Administración",
       items: [
+        ...(hasPermission(user, "entregables.ver") ? [link("/entregables", "Entregables", "entregables")] : []),
+        ...(hasPermission(user, "asesores.ver") ? [link("/asesores", "Asesores", "asesores")] : []),
         ...(hasPermission(user, "usuarios.ver") ? [link("/usuarios", "Usuarios", "usuarios")] : []),
         ...(hasPermission(user, "permisos.gestionar") ? [link("/configuracion/roles", "Roles y permisos", "roles")] : []),
         ...(hasPermission(user, "configuracion.gestionar") ? [link("/configuracion/diagnostico", "Configuración", "configuracion")] : []),

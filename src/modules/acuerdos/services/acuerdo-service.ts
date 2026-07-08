@@ -6,7 +6,6 @@ import type { CurrentUser } from "@/lib/rbac";
 import { recordAudit } from "@/modules/auditoria/services/audit-service";
 import { resolverRestriccionAsesor } from "@/modules/asesores/isolation";
 import { findColegioAccesible } from "@/modules/colegios/access";
-import { generarTicketDesdeAcuerdoEnTx } from "@/modules/tickets/services/ticket-service";
 import * as repo from "@/modules/acuerdos/repositories/acuerdo-repository";
 import type { AcuerdoCreateInput, AcuerdoUpdateInput } from "@/modules/acuerdos/schemas/acuerdo-schema";
 
@@ -54,17 +53,8 @@ export async function crearAcuerdoCore(
       descripcion: input.data.descripcion,
       responsableUserId: input.data.responsableUserId ?? null,
       fechaLimite: parseFecha(input.data.fechaLimite),
-      requiereTicket: input.data.requiereTicket,
     });
-    await recordAudit(tx, { actorUserId: input.actorUserId, action: "INSERT", entity: "Acuerdo", entityId: created.id, after: { reunionId: input.reunionId, colegioId: reunion.colegioId, requiereTicket: input.data.requiereTicket } });
-    // Generación atómica del ticket en la MISMA transacción (sin eventos asíncronos).
-    if (input.data.requiereTicket) {
-      await generarTicketDesdeAcuerdoEnTx(
-        tx,
-        { acuerdoId: created.id, colegioId: reunion.colegioId, descripcion: input.data.descripcion, prioridadId: null, creadoPorUserId: input.actorUserId },
-        new Date(),
-      );
-    }
+    await recordAudit(tx, { actorUserId: input.actorUserId, action: "INSERT", entity: "Acuerdo", entityId: created.id, after: { reunionId: input.reunionId, colegioId: reunion.colegioId } });
     return created;
   }, TX_OPTS);
 }
@@ -83,29 +73,12 @@ export async function actualizarAcuerdoCore(
   }
 
   await client.$transaction(async (tx) => {
-    // Bloquea el acuerdo para serializar el cambio de `requiereTicket` y la creación del ticket.
-    const locked = await tx.$queryRaw<Array<{ requiereTicket: boolean; colegioId: string }>>`
-      SELECT "requiereTicket", "colegioId" FROM "Acuerdo" WHERE "id" = ${input.id} AND "deletedAt" IS NULL FOR UPDATE
-    `;
-    if (locked.length === 0) throw new NotFoundError("El acuerdo no existe.");
-    const antes = locked[0];
-
     await repo.update(tx, input.id, {
       descripcion: input.data.descripcion,
       responsableUserId: input.data.responsableUserId ?? null,
       fechaLimite: parseFecha(input.data.fechaLimite),
-      requiereTicket: input.data.requiereTicket,
     });
-    await recordAudit(tx, { actorUserId: input.actorUserId, action: "UPDATE", entity: "Acuerdo", entityId: input.id, after: { descripcion: input.data.descripcion, requiereTicket: input.data.requiereTicket } });
-
-    // Si requiereTicket pasa de false a true, se crea el ticket en la misma transacción.
-    if (input.data.requiereTicket && !antes.requiereTicket) {
-      await generarTicketDesdeAcuerdoEnTx(
-        tx,
-        { acuerdoId: input.id, colegioId: antes.colegioId, descripcion: input.data.descripcion, prioridadId: null, creadoPorUserId: input.actorUserId },
-        new Date(),
-      );
-    }
+    await recordAudit(tx, { actorUserId: input.actorUserId, action: "UPDATE", entity: "Acuerdo", entityId: input.id, after: { descripcion: input.data.descripcion } });
   }, TX_OPTS);
 }
 

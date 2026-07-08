@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { Activity, BarChart3, CalendarClock, ClipboardList, CircleCheck, TriangleAlert } from "lucide-react";
+import { Activity, BarChart3, CalendarClock, ChevronDown, ClipboardList, CircleCheck, TriangleAlert } from "lucide-react";
 import { AccessDenied } from "@/components/ui/AccessDenied";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { Pagination } from "@/components/ui/Pagination";
@@ -15,98 +15,127 @@ import { hasPermission } from "@/lib/rbac";
 import { getSessionUser } from "@/lib/session";
 import { getMatrizFiltrosOpciones, getMatrizRecuperacion } from "@/modules/recuperacion/services/plan-service";
 import { ESTADO_PLAN_LABEL, type EstadoPlan } from "@/modules/recuperacion/estados";
-import type { AvanceFiltro, MatrizFila, MatrizFiltros, MatrizSortField } from "@/modules/recuperacion/types";
+import { enlaceInduccion, rutaInducciones } from "@/modules/recuperacion/navegacion";
+import type { MatrizFila, MatrizFiltros } from "@/modules/recuperacion/types";
 
-export const metadata: Metadata = { title: "Recuperación | Sistema de Gestión de Colegios" };
+export const metadata: Metadata = { title: "Ruta de Inducciones | Sistema de Gestión de Colegios" };
 
 const ESTADOS_PLAN: EstadoPlan[] = ["ABIERTO", "EN_PROGRESO", "CERRADO", "CANCELADO"];
-const AVANCES: { value: AvanceFiltro; label: string }[] = [
-  { value: "sin_iniciar", label: "No iniciada" },
-  { value: "en_progreso", label: "En progreso" },
-  { value: "completada", label: "Completada" },
-  { value: "vencida", label: "Vencida" },
-];
 
 function one(v: string | string[] | undefined): string {
   return (Array.isArray(v) ? v[0] : v ?? "").trim();
 }
-function parseFecha(v: string): Date | undefined {
-  if (!v) return undefined;
-  const d = new Date(v);
-  return Number.isNaN(d.getTime()) ? undefined : d;
+
+/** Conteo de inducciones por estado a partir de las celdas del plan. */
+function conteoInducciones(f: MatrizFila): { pendientes: number; enProceso: number; completadas: number; total: number } {
+  let pendientes = 0, enProceso = 0, completadas = 0;
+  const celdas = Object.values(f.celdas);
+  for (const c of celdas) {
+    if (c.estado === "COMPLETADA") completadas++;
+    else if (c.estado === "PENDIENTE") pendientes++;
+    else enProceso++; // EN_PROGRESO
+  }
+  return { pendientes, enProceso, completadas, total: celdas.length };
 }
 
-function Celda({ fila, code }: { fila: MatrizFila; code: string }) {
-  const celda = fila.celdas[code];
-  if (!celda) return <span className="text-xs text-zinc-400 dark:text-zinc-600">No agregada</span>;
-  // Cada celda enlaza directamente a la ficha de esa inducción dentro de su plan.
+/** Bloque por colegio: resumen visible + inducciones individuales al expandir. */
+function ColegioCard({ f, columnas }: { f: MatrizFila; columnas: { id: string; code: string; nombre: string }[] }) {
+  const c = conteoInducciones(f);
   return (
-    <Link href={`/recuperacion/${fila.planId}?induccion=${celda.planInduccionId}`} className="inline-block hover:opacity-80">
-      <InduccionEstadoBadge estado={celda.estado} progreso={celda.progreso} />
-    </Link>
+    <details className="group surface-card overflow-hidden p-0">
+      <summary className="flex cursor-pointer list-none flex-col gap-3 p-4 focus-ring [&::-webkit-details-marker]:hidden">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-base font-semibold text-foreground">{f.colegioNombre}</h2>
+              <EstadoPlanBadge estado={f.estado} />
+              {f.atrasado ? <span className="inline-flex items-center gap-0.5 rounded-full border border-red-300 bg-red-50 px-2 py-0.5 text-xs font-medium text-red-700 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-300"><TriangleAlert className="size-3" aria-hidden /> Atrasado</span> : null}
+            </div>
+            <p className="mt-0.5 text-xs text-muted">Asesor: {f.responsableNombre ?? "Sin asesor"} · Diagnóstico: {f.diagnosticoNivelNombre ?? "—"}</p>
+          </div>
+          <ChevronDown className="size-5 shrink-0 text-muted transition-transform duration-200 motion-reduce:transition-none group-open:rotate-180" aria-hidden />
+        </div>
+
+        <ProgressStatus progreso={f.progreso} vencida={f.atrasado} />
+
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <span className="inline-flex items-center gap-1 rounded-full border border-zinc-300 bg-zinc-50 px-2 py-0.5 font-medium text-zinc-600 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300">{c.pendientes} pendientes</span>
+          <span className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 font-medium text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-200">{c.enProceso} en proceso</span>
+          <span className="inline-flex items-center gap-1 rounded-full border border-emerald-300 bg-emerald-50 px-2 py-0.5 font-medium text-emerald-700 dark:border-emerald-900/60 dark:bg-emerald-950/30 dark:text-emerald-300">{c.completadas} completadas</span>
+          {f.proximaFecha ? (
+            <span className="inline-flex items-center gap-1 text-muted"><CalendarClock className="size-3.5" aria-hidden /> Próxima: {f.proximaFecha.toLocaleDateString("es")}{f.proximaAccion ? ` · ${f.proximaAccion}` : ""}</span>
+          ) : (
+            <span className="text-muted">Sin próxima acción</span>
+          )}
+        </div>
+      </summary>
+
+      <div className="flex flex-col gap-2 border-t border-app-border p-4">
+        {columnas.filter((col) => f.celdas[col.code]).length === 0 ? (
+          <p className="text-sm text-muted">Esta ruta aún no tiene inducciones.</p>
+        ) : (
+          <ul className="flex flex-col divide-y divide-app-border">
+            {columnas.filter((col) => f.celdas[col.code]).map((col) => {
+              const celda = f.celdas[col.code]!;
+              return (
+                <li key={col.id} className="flex items-center justify-between gap-3 py-2 text-sm">
+                  <Link href={enlaceInduccion(f.planId, celda.planInduccionId)} className="min-w-0 truncate font-medium text-primary-700 hover:underline dark:text-primary-300">{col.nombre}</Link>
+                  <InduccionEstadoBadge estado={celda.estado} progreso={celda.progreso} />
+                </li>
+              );
+            })}
+          </ul>
+        )}
+        <div className="flex flex-wrap gap-3 pt-1 text-xs">
+          <Link href={rutaInducciones(f.planId)} className="font-medium text-primary-700 underline dark:text-primary-300">Abrir ruta completa →</Link>
+          <Link href={`/colegios/${f.colegioId}?tab=recuperacion`} className="text-muted underline">Ver colegio</Link>
+        </div>
+      </div>
+    </details>
   );
 }
 
-export default async function RecuperacionMatrizPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+export default async function RutaInduccionesPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const user = await getSessionUser();
   if (!user) redirect("/login");
   if (!hasPermission(user, "recuperacion.ver")) return <AccessDenied />;
 
   const sp = await searchParams;
   const estadoPlanRaw = one(sp.estadoPlan);
-  const avanceRaw = one(sp.avance);
   const filtros: MatrizFiltros = {
     q: one(sp.q) || undefined,
-    colegioId: one(sp.colegioId) || undefined,
     asesorProfileId: one(sp.asesorProfileId) || undefined,
     estadoPlan: ESTADOS_PLAN.includes(estadoPlanRaw as EstadoPlan) ? (estadoPlanRaw as EstadoPlan) : undefined,
-    avance: AVANCES.some((a) => a.value === avanceRaw) ? (avanceRaw as AvanceFiltro) : undefined,
-    induccionId: one(sp.induccionId) || undefined,
     atrasados: one(sp.atrasados) === "1",
-    hastaProxima: parseFecha(one(sp.hastaProxima)),
   };
-  const sortField: MatrizSortField = one(sp.sort) === "progreso" ? "progreso" : "colegio";
-  const dir: "asc" | "desc" = one(sp.dir) === "desc" ? "desc" : "asc";
 
   const [{ columnas, pagina, resumen }, opciones] = await Promise.all([
-    getMatrizRecuperacion({ filtros, sort: { field: sortField, dir }, pagination: { page: one(sp.page) || 1 } }),
+    getMatrizRecuperacion({ filtros, sort: { field: "colegio", dir: "asc" }, pagination: { page: one(sp.page) || 1 } }),
     getMatrizFiltrosOpciones(),
   ]);
 
-  const params = {
-    q: filtros.q, colegioId: filtros.colegioId, asesorProfileId: filtros.asesorProfileId,
-    estadoPlan: filtros.estadoPlan, avance: filtros.avance, induccionId: filtros.induccionId,
-    atrasados: filtros.atrasados ? "1" : undefined, hastaProxima: one(sp.hastaProxima) || undefined,
-    sort: sortField, dir,
-  };
+  const params = { q: filtros.q, asesorProfileId: filtros.asesorProfileId, estadoPlan: filtros.estadoPlan, atrasados: filtros.atrasados ? "1" : undefined };
 
   return (
     <div className="flex flex-col gap-6">
       <PageHeader
         icon={ClipboardList}
-        title="Recuperación"
-        description="Matriz de seguimiento de inducciones por colegio."
+        title="Ruta de Inducciones"
+        description="Seguimiento de inducciones por colegio: avance, próxima acción y qué necesita atención."
         actions={<Link href="/dashboard" className="text-sm text-zinc-600 underline dark:text-zinc-400">Volver</Link>}
       />
 
       <section className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-        <StatCard label="Planes activos" value={resumen.planesActivos} icon={Activity} tono="azul" />
-        <StatCard label="Planes atrasados" value={resumen.planesAtrasados} icon={TriangleAlert} tono="rojo" />
+        <StatCard label="Rutas activas" value={resumen.planesActivos} icon={Activity} tono="azul" />
+        <StatCard label="Rutas atrasadas" value={resumen.planesAtrasados} icon={TriangleAlert} tono="rojo" />
         <StatCard label="Inducciones completadas" value={resumen.induccionesCompletadas} icon={CircleCheck} tono="verde" />
-        <StatCard label="Tareas vencidas" value={resumen.tareasVencidas} icon={CalendarClock} tono="rojo" />
+        <StatCard label="Criterios pendientes" value={resumen.criteriosPendientes} icon={CalendarClock} tono="ambar" />
         <StatCard label="Progreso promedio" value={`${resumen.progresoPromedio.toFixed(0)}%`} icon={BarChart3} tono="ambar" />
       </section>
 
+      {/* Filtros mínimos: solo lo necesario para decidir qué hacer. */}
       <form className="flex flex-wrap items-end gap-2" method="get">
-        <label className="text-xs">Buscar colegio<input name="q" defaultValue={filtros.q ?? ""} className={`${fieldControlClass} block w-44`} /></label>
-        {opciones.global ? (
-          <label className="text-xs">Colegio
-            <select name="colegioId" defaultValue={filtros.colegioId ?? ""} className={`${fieldControlClass} block w-44`}>
-              <option value="">Todos</option>
-              {opciones.colegios.map((c) => <option key={c.id} value={c.id}>{c.nombre}</option>)}
-            </select>
-          </label>
-        ) : null}
+        <label className="text-xs">Buscar colegio<input name="q" defaultValue={filtros.q ?? ""} className={`${fieldControlClass} block w-48`} /></label>
         {opciones.global ? (
           <label className="text-xs">Asesor
             <select name="asesorProfileId" defaultValue={filtros.asesorProfileId ?? ""} className={`${fieldControlClass} block w-44`}>
@@ -115,112 +144,27 @@ export default async function RecuperacionMatrizPage({ searchParams }: { searchP
             </select>
           </label>
         ) : null}
-        <label className="text-xs">Estado plan
+        <label className="text-xs">Estado
           <select name="estadoPlan" defaultValue={filtros.estadoPlan ?? ""} className={`${fieldControlClass} block w-36`}>
             <option value="">Todos</option>
             {ESTADOS_PLAN.map((e) => <option key={e} value={e}>{ESTADO_PLAN_LABEL[e]}</option>)}
           </select>
         </label>
-        <label className="text-xs">Avance
-          <select name="avance" defaultValue={filtros.avance ?? ""} className={`${fieldControlClass} block w-36`}>
-            <option value="">Todos</option>
-            {AVANCES.map((a) => <option key={a.value} value={a.value}>{a.label}</option>)}
-          </select>
-        </label>
-        <label className="text-xs">Inducción
-          <select name="induccionId" defaultValue={filtros.induccionId ?? ""} className={`${fieldControlClass} block w-40`}>
-            <option value="">Todas</option>
-            {opciones.inducciones.map((i) => <option key={i.id} value={i.id}>{i.nombre}</option>)}
-          </select>
-        </label>
-        <label className="text-xs">Próxima ≤<input name="hastaProxima" type="date" defaultValue={one(sp.hastaProxima)} className={`${fieldControlClass} block w-40`} /></label>
-        <label className="flex items-center gap-1 text-xs"><input type="checkbox" name="atrasados" value="1" defaultChecked={filtros.atrasados} /> Solo atrasados</label>
-        <label className="text-xs">Orden
-          <select name="sort" defaultValue={sortField} className={`${fieldControlClass} block w-32`}>
-            <option value="colegio">Colegio</option>
-            <option value="progreso">Progreso</option>
-          </select>
-        </label>
-        <label className="text-xs">Dir
-          <select name="dir" defaultValue={dir} className={`${fieldControlClass} block w-24`}>
-            <option value="asc">Asc</option>
-            <option value="desc">Desc</option>
-          </select>
-        </label>
+        <label className="flex items-center gap-1 text-xs"><input type="checkbox" name="atrasados" value="1" defaultChecked={filtros.atrasados} /> Solo atrasadas</label>
         <button type="submit" className="rounded-md border border-zinc-300 px-3 py-2 text-sm dark:border-zinc-700">Aplicar</button>
       </form>
 
       {pagina.items.length === 0 ? (
         <EmptyState
           icon={<ClipboardList className="size-8" />}
-          title="Sin planes de recuperación"
-          description="No hay planes para los filtros seleccionados. Los planes se generan desde un diagnóstico finalizado con nivel Regular o Crítico."
+          title="Sin rutas de inducciones"
+          description="No hay rutas para los filtros seleccionados. Cada colegio tiene una única ruta vigente, creada automáticamente al registrarlo."
         />
       ) : (
         <>
-          {/* Escritorio: matriz */}
-          <div className="hidden overflow-x-auto md:block">
-            <table className="w-full min-w-[800px] border-collapse text-sm">
-              <thead>
-                <tr className="border-b border-zinc-200 text-left dark:border-zinc-800">
-                  <th className="p-2">Colegio</th>
-                  <th className="p-2">Estado</th>
-                  <th className="p-2 w-44">Progreso total</th>
-                  <th className="p-2">Responsable</th>
-                  <th className="p-2">Próxima acción / fecha</th>
-                  {columnas.map((c) => <th key={c.id} className="p-2 text-xs">{c.nombre}</th>)}
-                  <th className="p-2"></th>
-                </tr>
-              </thead>
-              <tbody>
-                {pagina.items.map((f) => (
-                  <tr key={f.planId} className="border-b border-zinc-100 align-top dark:border-zinc-900">
-                    <td className="p-2">
-                      <div className="font-medium">{f.colegioNombre}</div>
-                      <div className="text-xs text-zinc-500">{f.diagnosticoNivelNombre ?? "—"}</div>
-                    </td>
-                    <td className="p-2"><EstadoPlanBadge estado={f.estado} />{f.atrasado ? <span className="ml-1 inline-flex items-center gap-0.5 text-xs font-medium text-red-700 dark:text-red-400"><TriangleAlert className="size-3" aria-hidden /> Atrasado</span> : null}</td>
-                    <td className="p-2"><ProgressStatus progreso={f.progreso} vencida={f.atrasado} /></td>
-                    <td className="p-2 text-xs">{f.responsableNombre ?? "—"}</td>
-                    <td className="p-2 text-xs">
-                      {f.proximaFecha ? <div>{f.proximaFecha.toLocaleDateString("es")}</div> : <span className="text-zinc-400">—</span>}
-                      {f.proximaAccion ? <div className="text-zinc-500">{f.proximaAccion}</div> : null}
-                    </td>
-                    {columnas.map((c) => <td key={c.id} className="p-2"><Celda fila={f} code={c.code} /></td>)}
-                    <td className="p-2"><Link href={`/recuperacion/${f.planId}`} className="text-xs text-sky-700 underline dark:text-sky-400">Detalle</Link></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+          <div className="flex flex-col gap-3">
+            {pagina.items.map((f) => <ColegioCard key={f.planId} f={f} columnas={columnas} />)}
           </div>
-
-          {/* Móvil: tarjetas */}
-          <div className="flex flex-col gap-3 md:hidden">
-            {pagina.items.map((f) => (
-              <article key={f.planId} className="flex flex-col gap-2 rounded-lg border border-zinc-200 p-4 dark:border-zinc-800">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <h2 className="font-medium">{f.colegioNombre}</h2>
-                    <p className="text-xs text-zinc-500">{f.diagnosticoNivelNombre ?? "—"}</p>
-                  </div>
-                  <div className="text-right"><EstadoPlanBadge estado={f.estado} />{f.atrasado ? <div className="text-xs font-medium text-red-700 dark:text-red-400">Atrasado</div> : null}</div>
-                </div>
-                <ProgressStatus progreso={f.progreso} vencida={f.atrasado} />
-                <p className="text-xs"><span className="text-zinc-500">Responsable:</span> {f.responsableNombre ?? "—"}</p>
-                <p className="text-xs"><span className="text-zinc-500">Próxima:</span> {f.proximaFecha ? f.proximaFecha.toLocaleDateString("es") : "—"}{f.proximaAccion ? ` · ${f.proximaAccion}` : ""}</p>
-                <ul className="flex flex-col gap-1">
-                  {columnas.map((c) => (
-                    <li key={c.id} className="flex justify-between gap-2 text-xs">
-                      <span className="text-zinc-600 dark:text-zinc-400">{c.nombre}</span>
-                      <Celda fila={f} code={c.code} />
-                    </li>
-                  ))}
-                </ul>
-                <Link href={`/recuperacion/${f.planId}`} className="text-xs text-sky-700 underline dark:text-sky-400">Ver detalle</Link>
-              </article>
-            ))}
-          </div>
-
           <Pagination basePath="/recuperacion" params={params} page={pagina.page} totalPages={pagina.totalPages} hasPrevious={pagina.hasPreviousPage} hasNext={pagina.hasNextPage} total={pagina.total} />
         </>
       )}

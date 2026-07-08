@@ -32,8 +32,6 @@ function fecha(d: Date | null | undefined): string {
 function num(d: Prisma.Decimal | number | null | undefined): number | null {
   return d == null ? null : Number(d);
 }
-const cumplio = (fin: Date | null, limite: Date | null): string =>
-  !fin || !limite ? "—" : fin <= limite ? "Cumplido" : "Incumplido";
 
 /** Resuelve nombres de usuario en lote (sin N+1). */
 async function nombresUsuarios(db: PrismaClient, ids: Array<string | null | undefined>): Promise<Map<string, string>> {
@@ -66,7 +64,7 @@ export async function reporteColegios(db: PrismaClient, scope: Alcance, _filtros
     limit,
   );
   const ids = colegios.map((c) => c.id);
-  const [ultimos, planes, ticketsAbiertos, alertasActivas] = await Promise.all([
+  const [ultimos, planes, alertasActivas] = await Promise.all([
     ids.length
       ? db.$queryRaw<Array<{ colegioId: string; nivelNombre: string | null; porcentaje: Prisma.Decimal | null }>>(Prisma.sql`
           SELECT DISTINCT ON ("colegioId") "colegioId", "nivelNombre", "porcentaje"
@@ -82,16 +80,12 @@ export async function reporteColegios(db: PrismaClient, scope: Alcance, _filtros
         })
       : Promise.resolve([]),
     ids.length
-      ? db.ticket.groupBy({ by: ["colegioId"], where: { deletedAt: null, colegioId: { in: ids }, estado: { in: ["ABIERTO", "ASIGNADO", "EN_PROGRESO"] } }, _count: { _all: true } })
-      : Promise.resolve([]),
-    ids.length
       ? db.alerta.groupBy({ by: ["colegioId"], where: { deletedAt: null, estado: "ACTIVA", colegioId: { in: ids } }, _count: { _all: true } })
       : Promise.resolve([]),
   ]);
   const ultimoMap = new Map(ultimos.map((u) => [u.colegioId, u]));
   const planMap = new Map<string, { estado: string; progreso: Prisma.Decimal }>();
   for (const p of planes) if (!planMap.has(p.colegioId)) planMap.set(p.colegioId, { estado: p.estado, progreso: p.progreso });
-  const ticketMap = new Map(ticketsAbiertos.map((t) => [t.colegioId, t._count._all]));
   const alertaMap = new Map(alertasActivas.map((a) => [a.colegioId as string, a._count._all]));
 
   const filas = colegios.map((c) => {
@@ -107,7 +101,6 @@ export async function reporteColegios(db: PrismaClient, scope: Alcance, _filtros
       ultimoPorcentaje: u ? num(u.porcentaje) : null,
       planEstado: plan?.estado ?? "—",
       planProgreso: plan ? num(plan.progreso) : null,
-      ticketsAbiertos: ticketMap.get(c.id) ?? 0,
       alertasActivas: alertaMap.get(c.id) ?? 0,
     };
   });
@@ -124,7 +117,6 @@ export async function reporteColegios(db: PrismaClient, scope: Alcance, _filtros
         { key: "ultimoPorcentaje", header: "%" },
         { key: "planEstado", header: "Plan activo" },
         { key: "planProgreso", header: "Progreso %" },
-        { key: "ticketsAbiertos", header: "Tickets abiertos" },
         { key: "alertasActivas", header: "Alertas activas" },
       ],
       filas,
@@ -224,13 +216,12 @@ export async function reporteRecuperacion(db: PrismaClient, scope: Alcance, _fil
     await db.tareaPlan.findMany({
       where: { deletedAt: null, planInduccion: { deletedAt: null, plan: { deletedAt: null, ...colegioFilter(scope) } } },
       take: limit + 1,
-      orderBy: { proximaFecha: "asc" },
+      orderBy: [{ planInduccion: { orden: "asc" } }, { orden: "asc" }],
       select: {
         titulo: true,
-        avance: true,
-        proximaFecha: true,
-        responsableUserId: true,
-        estadoTarea: { select: { nombre: true } },
+        completado: true,
+        comentario: true,
+        editadoPorUserId: true,
         planInduccion: { select: { nombre: true, plan: { select: { colegio: { select: { nombre: true } } } } } },
       },
     }),
@@ -245,11 +236,11 @@ export async function reporteRecuperacion(db: PrismaClient, scope: Alcance, _fil
     }),
     limit,
   );
-  const nombres = await nombresUsuarios(db, [...planes.map((p) => p.responsableUserId), ...tareas.map((t) => t.responsableUserId)]);
+  const nombres = await nombresUsuarios(db, [...planes.map((p) => p.responsableUserId), ...tareas.map((t) => t.editadoPorUserId)]);
 
   return [
     {
-      titulo: "Planes de recuperación",
+      titulo: "Rutas de Inducciones",
       columnas: [
         { key: "colegio", header: "Colegio" },
         { key: "origen", header: "Diagnóstico de origen" },
@@ -272,24 +263,22 @@ export async function reporteRecuperacion(db: PrismaClient, scope: Alcance, _fil
       })),
     },
     {
-      titulo: "Tareas",
+      titulo: "Criterios de inducción",
       columnas: [
         { key: "colegio", header: "Colegio" },
         { key: "induccion", header: "Inducción" },
-        { key: "tarea", header: "Tarea" },
-        { key: "estado", header: "Estado" },
-        { key: "avance", header: "Avance %" },
-        { key: "proxima", header: "Próxima fecha" },
-        { key: "responsable", header: "Responsable" },
+        { key: "criterio", header: "Criterio" },
+        { key: "completado", header: "Completado" },
+        { key: "comentario", header: "Comentario" },
+        { key: "editado", header: "Editado por" },
       ],
       filas: tareas.map((t) => ({
         colegio: t.planInduccion.plan.colegio.nombre,
         induccion: t.planInduccion.nombre,
-        tarea: t.titulo,
-        estado: t.estadoTarea?.nombre ?? "—",
-        avance: t.avance,
-        proxima: fecha(t.proximaFecha),
-        responsable: t.responsableUserId ? (nombres.get(t.responsableUserId) ?? "—") : "—",
+        criterio: t.titulo,
+        completado: t.completado ? "Sí" : "No",
+        comentario: t.comentario ?? "",
+        editado: t.editadoPorUserId ? (nombres.get(t.editadoPorUserId) ?? "—") : "—",
       })),
     },
     {
@@ -335,7 +324,7 @@ export async function reporteCrm(db: PrismaClient, scope: Alcance, filtros: Filt
       where: { deletedAt: null, ...colegioFilter(scope) },
       take: limit + 1,
       orderBy: { createdAt: "desc" },
-      select: { descripcion: true, estado: true, fechaLimite: true, requiereTicket: true, responsableUserId: true, colegio: { select: { nombre: true } }, prioridad: { select: { nombre: true } } },
+      select: { descripcion: true, estado: true, fechaLimite: true, responsableUserId: true, colegio: { select: { nombre: true } }, prioridad: { select: { nombre: true } } },
     }),
   ]);
   limitar(contactos, limit);
@@ -396,7 +385,6 @@ export async function reporteCrm(db: PrismaClient, scope: Alcance, filtros: Filt
         { key: "estado", header: "Estado" },
         { key: "prioridad", header: "Prioridad" },
         { key: "limite", header: "Fecha límite" },
-        { key: "ticket", header: "Requiere ticket" },
         { key: "responsable", header: "Responsable" },
       ],
       filas: acuerdos.map((a) => ({
@@ -405,70 +393,7 @@ export async function reporteCrm(db: PrismaClient, scope: Alcance, filtros: Filt
         estado: a.estado,
         prioridad: a.prioridad?.nombre ?? "—",
         limite: fecha(a.fechaLimite),
-        ticket: a.requiereTicket ? "Sí" : "No",
         responsable: a.responsableUserId ? (nombres.get(a.responsableUserId) ?? "—") : "—",
-      })),
-    },
-  ];
-}
-
-// --- Reporte: Tickets y SLA ---
-export async function reporteTickets(db: PrismaClient, scope: Alcance, filtros: Filtros, limit: number): Promise<ReporteTabla[]> {
-  const createdAt = periodo(filtros.desde, filtros.hasta);
-  const tickets = limitar(
-    await db.ticket.findMany({
-      where: { deletedAt: null, ...colegioFilter(scope), ...(createdAt ? { createdAt } : {}), ...(filtros.estadoTicket ? { estado: filtros.estadoTicket as "ABIERTO" } : {}) },
-      take: limit + 1,
-      orderBy: { createdAt: "desc" },
-      select: {
-        asunto: true,
-        estado: true,
-        asignadoUserId: true,
-        fechaPrimeraRespuesta: true,
-        fechaResolucion: true,
-        fechaLimite: true,
-        fechaLimitePrimeraRespuesta: true,
-        createdAt: true,
-        colegio: { select: { nombre: true } },
-        categoria: { select: { nombre: true } },
-        prioridad: { select: { nombre: true } },
-        _count: { select: { eventos: true } },
-      },
-    }),
-    limit,
-  );
-  const nombres = await nombresUsuarios(db, tickets.map((t) => t.asignadoUserId));
-  return [
-    {
-      titulo: "Tickets y SLA",
-      nota: "Cumplimiento por fechas persistidas; cancelados/no configurados quedan como «—».",
-      columnas: [
-        { key: "colegio", header: "Colegio" },
-        { key: "asunto", header: "Asunto" },
-        { key: "categoria", header: "Categoría" },
-        { key: "prioridad", header: "Prioridad" },
-        { key: "responsable", header: "Responsable" },
-        { key: "estado", header: "Estado" },
-        { key: "creado", header: "Creado" },
-        { key: "primeraResp", header: "1.ª respuesta" },
-        { key: "cumpleResp", header: "SLA 1.ª resp." },
-        { key: "resuelto", header: "Resolución" },
-        { key: "cumpleResol", header: "SLA resolución" },
-        { key: "eventos", header: "Eventos" },
-      ],
-      filas: tickets.map((t) => ({
-        colegio: t.colegio.nombre,
-        asunto: t.asunto,
-        categoria: t.categoria?.nombre ?? "—",
-        prioridad: t.prioridad?.nombre ?? "—",
-        responsable: t.asignadoUserId ? (nombres.get(t.asignadoUserId) ?? "—") : "Sin asignar",
-        estado: t.estado,
-        creado: fecha(t.createdAt),
-        primeraResp: fecha(t.fechaPrimeraRespuesta),
-        cumpleResp: t.estado === "CANCELADO" ? "—" : cumplio(t.fechaPrimeraRespuesta, t.fechaLimitePrimeraRespuesta),
-        resuelto: fecha(t.fechaResolucion),
-        cumpleResol: t.estado === "CANCELADO" ? "—" : cumplio(t.fechaResolucion, t.fechaLimite),
-        eventos: t._count.eventos,
       })),
     },
   ];

@@ -30,11 +30,9 @@ suite("Alertas / jobs — integración", () => {
     await prisma.asignacionColegio.create({ data: { asesorProfileId: profile.id, colegioId: colegio.id, activo: true } });
     return { colegioId: colegio.id, asesorUserId: u.id, profileId: profile.id };
   }
-  async function createTicket(colegioId: string, fechaLimite: Date, asignadoUserId: string | null): Promise<string> {
-    const t = await prisma.ticket.create({
-      data: { colegioId, asunto: "Falla", estado: "EN_PROGRESO", fechaLimite, asignadoUserId, slaSnapshot: { policyCode: "X", resolucionHoras: 24, proximoAVencerHoras: 4, primeraRespuestaHoras: null, prioridadCode: null, categoriaCode: null, fechaBaseISO: new Date().toISOString() } },
-    });
-    return t.id;
+  async function createPlanAtrasado(colegioId: string, responsableUserId: string | null, fechaObjetivo: Date): Promise<string> {
+    const p = await prisma.planRecuperacion.create({ data: { colegioId, estado: "EN_PROGRESO", vigente: true, responsableUserId, fechaObjetivo } });
+    return p.id;
   }
 
   beforeEach(async () => {
@@ -44,81 +42,80 @@ suite("Alertas / jobs — integración", () => {
     await disconnectTestPrisma();
   });
 
-  it("genera una alerta de ticket de resolución vencida (idempotente)", async () => {
-    await seedRegla("TICKET_RESOLUCION_VENCIDA", null);
+  it("genera una alerta de ruta atrasada (idempotente)", async () => {
+    await seedRegla("PLAN_ATRASADO", null);
     await createSuperAdmin("admin1");
     const { colegioId } = await createColegioConAsesor("A", "ases_a");
-    await createTicket(colegioId, new Date(Date.now() - HORA), null);
+    await createPlanAtrasado(colegioId, null, new Date(Date.now() - HORA));
 
     await generarAlertasCore(prisma);
     await generarAlertasCore(prisma); // idempotente
-    const alertas = await prisma.alerta.findMany({ where: { tipo: "TICKET_RESOLUCION_VENCIDA" } });
+    const alertas = await prisma.alerta.findMany({ where: { tipo: "PLAN_ATRASADO" } });
     expect(alertas).toHaveLength(1);
     expect(alertas[0].estado).toBe("ACTIVA");
   });
 
   it("dos ejecuciones concurrentes no duplican", async () => {
-    await seedRegla("TICKET_RESOLUCION_VENCIDA", null);
+    await seedRegla("PLAN_ATRASADO", null);
     await createSuperAdmin("admin1");
     const { colegioId } = await createColegioConAsesor("B", "ases_b");
-    await createTicket(colegioId, new Date(Date.now() - HORA), null);
+    await createPlanAtrasado(colegioId, null, new Date(Date.now() - HORA));
     await Promise.allSettled([generarAlertasCore(prisma), generarAlertasCore(prisma)]);
-    expect(await prisma.alerta.count({ where: { tipo: "TICKET_RESOLUCION_VENCIDA" } })).toBe(1);
+    expect(await prisma.alerta.count({ where: { tipo: "PLAN_ATRASADO" } })).toBe(1);
   });
 
   it("resuelve los destinatarios (admin + asesor + responsable) y excluye inactivos", async () => {
-    await seedRegla("TICKET_RESOLUCION_VENCIDA", null);
+    await seedRegla("PLAN_ATRASADO", null);
     const adminId = await createSuperAdmin("admin1");
     const { colegioId, asesorUserId } = await createColegioConAsesor("C", "ases_c");
-    // Responsable activo del ticket.
+    // Responsable activo de la ruta.
     const role = await prisma.role.upsert({ where: { name: "Asesor" }, update: {}, create: { code: "ASESOR", name: "Asesor", isSystem: true } });
     const resp = await prisma.user.create({ data: { username: "resp_c", name: "resp_c", passwordHash: "x", roleId: role.id, isActive: true } });
     await prisma.user.create({ data: { username: "inactivo_c", name: "inactivo_c", passwordHash: "x", roleId: role.id, isActive: false } });
-    await createTicket(colegioId, new Date(Date.now() - HORA), resp.id);
+    await createPlanAtrasado(colegioId, resp.id, new Date(Date.now() - HORA));
 
     await generarAlertasCore(prisma);
-    const alerta = await prisma.alerta.findFirstOrThrow({ where: { tipo: "TICKET_RESOLUCION_VENCIDA" } });
+    const alerta = await prisma.alerta.findFirstOrThrow({ where: { tipo: "PLAN_ATRASADO" } });
     const dest = await prisma.alertaDestinatario.findMany({ where: { alertaId: alerta.id, activo: true }, select: { userId: true } });
     const ids = dest.map((d) => d.userId).sort();
     expect(ids).toEqual([adminId, asesorUserId, resp.id].sort());
   });
 
-  it("cambia la fecha límite: resuelve la anterior y crea una nueva", async () => {
-    await seedRegla("TICKET_RESOLUCION_VENCIDA", null);
+  it("cambia la fecha objetivo: resuelve la anterior y crea una nueva", async () => {
+    await seedRegla("PLAN_ATRASADO", null);
     await createSuperAdmin("admin1");
     const { colegioId } = await createColegioConAsesor("D", "ases_d");
-    const ticketId = await createTicket(colegioId, new Date(Date.now() - 2 * HORA), null);
+    const planId = await createPlanAtrasado(colegioId, null, new Date(Date.now() - 2 * HORA));
     await generarAlertasCore(prisma);
-    const primera = await prisma.alerta.findFirstOrThrow({ where: { tipo: "TICKET_RESOLUCION_VENCIDA" } });
+    const primera = await prisma.alerta.findFirstOrThrow({ where: { tipo: "PLAN_ATRASADO" } });
 
-    await prisma.ticket.update({ where: { id: ticketId }, data: { fechaLimite: new Date(Date.now() - HORA) } });
+    await prisma.planRecuperacion.update({ where: { id: planId }, data: { fechaObjetivo: new Date(Date.now() - HORA) } });
     await generarAlertasCore(prisma);
 
     const refrescada = await prisma.alerta.findUniqueOrThrow({ where: { id: primera.id } });
     expect(refrescada.estado).toBe("RESUELTA");
-    const activas = await prisma.alerta.findMany({ where: { tipo: "TICKET_RESOLUCION_VENCIDA", estado: "ACTIVA" } });
+    const activas = await prisma.alerta.findMany({ where: { tipo: "PLAN_ATRASADO", estado: "ACTIVA" } });
     expect(activas).toHaveLength(1);
     expect(activas[0].id).not.toBe(primera.id);
   });
 
   it("resuelve cuando desaparece la condición y reactiva si vuelve (misma clave)", async () => {
-    await seedRegla("TICKET_SIN_RESPONSABLE", null);
+    await seedRegla("PLAN_ATRASADO", null);
     await createSuperAdmin("admin1");
     const { colegioId } = await createColegioConAsesor("E", "ases_e");
-    const ticketId = await createTicket(colegioId, new Date(Date.now() + 24 * HORA), null); // sin responsable
+    const atrasada = new Date(Date.now() - HORA);
+    const planId = await createPlanAtrasado(colegioId, null, atrasada);
     await generarAlertasCore(prisma);
-    const alerta = await prisma.alerta.findFirstOrThrow({ where: { tipo: "TICKET_SIN_RESPONSABLE" } });
+    const alerta = await prisma.alerta.findFirstOrThrow({ where: { tipo: "PLAN_ATRASADO" } });
     expect(alerta.estado).toBe("ACTIVA");
 
-    // Asignar responsable → la condición desaparece → resuelta.
-    const role = await prisma.role.findFirstOrThrow({ where: { name: "Asesor" } });
-    const u = await prisma.user.create({ data: { username: "asig_e", name: "asig_e", passwordHash: "x", roleId: role.id, isActive: true } });
-    await prisma.ticket.update({ where: { id: ticketId }, data: { asignadoUserId: u.id } });
+    // Mover la fecha objetivo al futuro → la condición desaparece → resuelta.
+    await prisma.planRecuperacion.update({ where: { id: planId }, data: { fechaObjetivo: new Date(Date.now() + 24 * HORA) } });
     await generarAlertasCore(prisma);
     expect((await prisma.alerta.findUniqueOrThrow({ where: { id: alerta.id } })).estado).toBe("RESUELTA");
 
-    // Quitar responsable → reaparece con la misma clave → reactivada.
-    await prisma.ticket.update({ where: { id: ticketId }, data: { asignadoUserId: null } });
+    // Volver a la MISMA fecha pasada → reaparece con la misma clave → reactivada.
+    await prisma.planRecuperacion.update({ where: { id: planId }, data: { fechaObjetivo: atrasada } });
     await generarAlertasCore(prisma);
     const reactivada = await prisma.alerta.findUniqueOrThrow({ where: { id: alerta.id } });
     expect(reactivada.estado).toBe("ACTIVA");
@@ -126,12 +123,12 @@ suite("Alertas / jobs — integración", () => {
   });
 
   it("al cambiar de asesor, retira al anterior conservando su historial", async () => {
-    await seedRegla("TICKET_RESOLUCION_VENCIDA", null);
+    await seedRegla("PLAN_ATRASADO", null);
     await createSuperAdmin("admin1");
     const { colegioId, profileId, asesorUserId } = await createColegioConAsesor("F", "ases_f1");
-    await createTicket(colegioId, new Date(Date.now() - HORA), null);
+    await createPlanAtrasado(colegioId, null, new Date(Date.now() - HORA));
     await generarAlertasCore(prisma);
-    const alerta = await prisma.alerta.findFirstOrThrow({ where: { tipo: "TICKET_RESOLUCION_VENCIDA" } });
+    const alerta = await prisma.alerta.findFirstOrThrow({ where: { tipo: "PLAN_ATRASADO" } });
     expect(await prisma.alertaDestinatario.count({ where: { alertaId: alerta.id, userId: asesorUserId, activo: true } })).toBe(1);
 
     // Reasignar el colegio a otro asesor.
@@ -149,12 +146,12 @@ suite("Alertas / jobs — integración", () => {
   });
 
   it("acciones personales condicionales y por usuario", async () => {
-    await seedRegla("TICKET_RESOLUCION_VENCIDA", null);
+    await seedRegla("PLAN_ATRASADO", null);
     const adminId = await createSuperAdmin("admin1");
     const { colegioId } = await createColegioConAsesor("G", "ases_g");
-    await createTicket(colegioId, new Date(Date.now() - HORA), null);
+    await createPlanAtrasado(colegioId, null, new Date(Date.now() - HORA));
     await generarAlertasCore(prisma);
-    const alerta = await prisma.alerta.findFirstOrThrow({ where: { tipo: "TICKET_RESOLUCION_VENCIDA" } });
+    const alerta = await prisma.alerta.findFirstOrThrow({ where: { tipo: "PLAN_ATRASADO" } });
 
     expect(await repo.marcarLeida(prisma, alerta.id, adminId)).toBe(1);
     expect(await repo.marcarLeida(prisma, alerta.id, adminId)).toBe(0); // ya no estaba NO_LEIDA

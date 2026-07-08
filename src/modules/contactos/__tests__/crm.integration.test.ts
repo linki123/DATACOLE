@@ -127,7 +127,7 @@ suite("CRM (contactos/reuniones/acuerdos) — integración", () => {
     const colegioId = await createColegio("Colegio E");
     const modSimple = await createModalidad(false);
     const { id: reunionId } = await crearReunionCore(prisma, { colegioId, data: { colegioId, modalidadId: modSimple, fecha: "2026-07-01T10:00", asunto: "Reunión" }, actorUserId: null });
-    const { id: acuerdoId } = await crearAcuerdoCore(prisma, { reunionId, data: { reunionId, descripcion: "Compromiso", requiereTicket: false }, actorUserId: null });
+    const { id: acuerdoId } = await crearAcuerdoCore(prisma, { reunionId, data: { reunionId, descripcion: "Compromiso" }, actorUserId: null });
 
     const acuerdo = await prisma.acuerdo.findUniqueOrThrow({ where: { id: acuerdoId } });
     expect(acuerdo.colegioId).toBe(colegioId);

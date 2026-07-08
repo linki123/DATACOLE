@@ -41,10 +41,12 @@
 Plataforma interna corporativa de **misión crítica** orientada a *Churn Prevention* y excelencia
 operativa. Unifica cuatro productos en uno:
 
-- **CRM operativo** (colegios, contactos, interacciones).
-- **Sistema de recuperación** (diagnósticos + planes de recuperación).
-- **Mesa de acuerdos / ticketera** (reuniones → acuerdos → tickets con SLA).
+- **CRM operativo** (colegios, contactos, interacciones, reuniones y acuerdos).
+- **Diagnóstico, revisiones y Ruta de Inducciones** (diagnósticos + ruta de inducciones por colegio).
 - **Dashboard BI** (control de mandos gerencial).
+
+> El soporte operativo (Consultas/Incidencias/Bloqueos) y la mesa de tickets/SLA se **retiraron** del
+> producto el 2026-06-25: el sistema no es helpdesk ni ticketera (ver §16).
 
 Objetivo rector: que un rol gerencial responda en menos de 3 minutos qué colegios están críticos,
 quién los atiende, qué acuerdos están pendientes y qué tickets vencieron hoy.
@@ -227,13 +229,12 @@ con una sola responsabilidad.
 | --- | --- | --- |
 | `rbac` | Catálogo de roles y permisos; asignación de permisos a roles; verificación. | Persistido en BD; verificado en servidor. |
 | `usuarios` | CRUD de usuarios, cambio de rol, activación/desactivación. | Hash bcrypt; soft delete; auditoría. |
-| `colegios` | CRUD; Ficha 360° (diagnóstico, recuperación, contactos, reuniones, tickets, evidencias, historial). | Soft delete; aislamiento por asesor. |
+| `colegios` | CRUD; Ficha 360° (diagnóstico, Ruta de Inducciones, contactos, reuniones, uso de módulos). | Soft delete; aislamiento por asesor. |
 | `asesores` | Perfil de asesor; asignación/reasignación de colegios; semáforo de carga. | Máx. 50 colegios; reasignación masiva (super admin). |
-| `diagnosticos` | Motor de evaluación paramétrico; cálculo de puntaje/%/estado; histórico. | Parametría configurable; snapshot inmutable. |
-| `recuperacion` | Planes de recuperación; inducciones, tareas, evidencias; progreso ponderado. | Trigger en Crítico/Regular. |
+| `diagnosticos` | Motor de evaluación paramétrico; cálculo de puntaje/%/estado; histórico; revisiones. | Parametría configurable; snapshot inmutable. |
+| `recuperacion` | **Ruta de Inducciones** (nombre técnico legado): inducciones, tareas, evidencias; progreso ponderado. | Una ruta vigente por colegio; creación automática. |
 | `contactos` | Directorio institucional; registro de interacciones. | Estructura de campos obligatoria. |
-| `reuniones` | Línea de tiempo de minutas; acuerdos comprometidos. | Acuerdo → genera ticket. |
-| `tickets` | Ticketera de acuerdos; ciclo de vida del SLA; cierre con evidencia. | SLA 24h; cierre exige evidencia. |
+| `reuniones` | Línea de tiempo de minutas; acuerdos comprometidos. | Acuerdos sin generación de tickets. |
 | `alertas` | Generación y consulta de alertas internas. | Disparadas por cron externo + on-read. |
 | `auditoria` | Registro inmutable de mutaciones core. | Escritura atómica en transacción. |
 | `reportes` | Generación PDF/XLSX de vistas consolidadas. | Cuatro reportes obligatorios. |
@@ -401,16 +402,41 @@ permiso, asignación colegio activa única).
   incluye las notas, pesos y rangos usados en ese momento, de modo que cambios posteriores de
   parametría no alteren diagnósticos pasados. Los diagnósticos completados no se editan ni se
   borran.
+- **Revisión de colegio (`RevisionColegio`)**: registro EXPLÍCITO de cada revisión hecha desde el
+  diagnóstico con la acción «Finalizar revisión». Es la **única** fuente de la meta diaria *Revisiones a
+  colegios* (`metricaCode` `REVISIONES_COLEGIOS_DIARIO`): NUNCA se infiere de reuniones, borradores ni
+  visitas. Resultado `SIN_CAMBIOS` (no se crea copia del diagnóstico; se conserva el último finalizado) o
+  `CON_CAMBIOS` (se finaliza un nuevo diagnóstico y se enlaza base→nuevo, en una transacción). El conteo es
+  por **colegios distintos**, por asesor y día (America/Lima); un colegio cuenta máx. una vez por día aunque
+  todas las revisiones queden en el historial inmutable. Idempotente ante doble clic (transición de estado
+  condicional del borrador). Una **reunión agendada no es una revisión** y solo alimenta `REUNIONES_AGENDADAS`.
 
 ---
 
-## 14. Planes de recuperación
+## 14. Ruta de Inducciones (antes «Planes de recuperación»)
 
-- **Trigger**: cuando un colegio cae en estado "Crítico" o "Regular" tras un diagnóstico, el sistema
-  exige o automatiza la apertura de un Plan de Recuperación.
-- Contenido: asesor responsable, fecha de inicio, fecha objetivo, **progreso ponderado de avance
-  (%)**, y submódulos de inducciones, tareas y evidencias requeridas para mitigar el churn.
-- El progreso se recalcula al actualizar tareas/inducciones (lógica en `recuperacion/services`).
+- Nombre VISIBLE: **Ruta de Inducciones**. Ruta técnica `/recuperacion`, permisos `recuperacion.*` y modelo
+  `PlanRecuperacion` se conservan (solo cambió el texto de cara al usuario).
+- **Una sola ruta vigente por colegio**: el plan se crea **automáticamente al registrar el colegio** y se
+  ENLAZA (no duplica) al finalizar un diagnóstico. **No existe generación manual**. El índice único parcial
+  `PlanRecuperacion_colegio_vigente_unico` garantiza un único plan vigente; `asegurarPlanColegioEnTx` es
+  idempotente (captura `P2002`). Los planes legacy duplicados de la lógica antigua se eliminaron por
+  migración (conservando el vigente).
+- Contenido: asesor responsable, fecha de inicio/objetivo, **progreso (%)**, e **inducciones** que agrupan
+  **criterios** (checklist). El progreso se recalcula al marcar/desmarcar criterios (`recuperacion/services`).
+- **Criterios = checklist** (`TareaPlan`): cada criterio tiene solo `completado`, `comentario` opcional y la
+  trazabilidad de la última edición (`completadaAt`, `ultimaEdicionAt`, `editadoPorUserId`). El **autor**
+  proviene de la sesión; **no hay** avance %, estado manual, responsable, fechas, acuerdos ni observaciones
+  por criterio (retirados). El catálogo `EstadoTarea` queda inerte. Marcar/comentar exige `recuperacion.editar`
+  + aislamiento del asesor; la estructura (alta/edición/baja de criterios) exige `recuperacion.estructura`.
+- **Progreso (automático, no editable)**: inducción = criterios completados / total × 100 (estado derivado
+  PENDIENTE/EN_PROGRESO/COMPLETADA); ruta del colegio = TODOS los criterios completados de TODAS las
+  inducciones / total × 100 (no promedio de inducciones).
+- **Aprovisionamiento**: al registrar el colegio se crea (transaccional e idempotente) su única ruta con sus
+  inducciones y criterios desde la plantilla oficial; sin creación manual y sin generar `RevisionColegio`.
+- **Vista principal**: lista de **bloques colapsables por colegio** (nombre, estado, avance, asesor, próxima
+  acción y conteos pendientes/en proceso/completadas); al expandir, las inducciones individuales. El **detalle**
+  muestra cada inducción con su checklist de criterios («N de M completados»).
 
 ---
 
@@ -420,22 +446,17 @@ permiso, asignación colegio activa única).
   medio (WhatsApp, Llamada, Correo, Videollamada, Reunión presencial), resultado detallado y
   próxima acción comprometida con su responsable.
 - Las reuniones forman una **línea de tiempo de minutas** en la Ficha 360°.
-- Un **acuerdo** asentado en una reunión puede transformarse en un **ticket** operativo (ver §16).
+- Un **acuerdo** asentado en una reunión registra el compromiso (descripción, responsable, fecha límite,
+  prioridad opcional) con su máquina de estados. Ya **no** genera tickets (el soporte operativo fue retirado).
 
 ---
 
-## 16. Tickets y SLA de 24 horas
+## 16. (Retirado) Soporte operativo: Consultas, Incidencias, Bloqueos y Tickets/SLA
 
-- Cada minuta puede disparar compromisos que se vuelven tickets.
-- **Automatización del SLA**: `fechaLimite = fechaCreacion + 24h` (calculada en el backend).
-- **Estados derivados on-read** (decisión Fase 0): se calculan en el service al consultar, a partir
-  de las horas transcurridas desde la creación y del cierre:
-  - 0–20 h: **Pendiente**
-  - 20–24 h: **Por vencer**
-  - > 24 h sin cierre: **Vencido**
-- **Regla de cierre**: para pasar a "Completado" el sistema obliga a registrar el usuario que cierra,
-  la fecha/hora exacta, un comentario justificativo y una URL/archivo de **evidencia** digital. El
-  cierre se ejecuta en transacción junto con la auditoría.
+**Eliminado del producto el 2026-06-25.** El sistema **no** es helpdesk ni ticketera. Se retiraron por
+completo el subsistema de soporte (Consultas/Incidencias/Bloqueos) y la mesa de tickets con SLA: rutas,
+módulos, permisos, métricas, alertas, integraciones (Mi jornada, Dashboard, Ficha 360, timeline, reportes)
+y sus tablas/datos. Se conservan reuniones y acuerdos (sin generar tickets) y el catálogo `Prioridad`.
 
 ---
 
@@ -447,9 +468,11 @@ permiso, asignación colegio activa única).
     `src/app/api/jobs/*`, **protegidos por un secret** (header/token comparado contra variable de
     entorno), invocados por un **cron externo** (cron del hosting / Programador de tareas).
   - Cada ejecución que genera alertas escribe alerta + auditoría dentro de una transacción.
-- **Anomalías a detectar** (del requerimiento): colegio crítico; colegio sin asesor; ticket vencido;
-  ticket en ventana "Por vencer"; colegio sin interacciones en 15 días; plan de recuperación
-  detenido (sin avance en una semana); asesor que alcanzó el límite de 50.
+- **Anomalías a detectar**: colegio crítico; colegio sin asesor; reunión próxima / seguimiento vencido;
+  acuerdo próximo/vencido; **ruta de inducciones atrasada** (`PLAN_ATRASADO`, por fecha objetivo del plan);
+  bajo uso/reducción de módulos; asesor que alcanzó el límite de 50. (Las alertas por tarea/criterio
+  `TAREA_PROXIMA`/`TAREA_VENCIDA` se retiraron: los criterios son una checklist sin fecha. Las de
+  tickets/soporte también — ver §16.)
 - *Decisión pendiente*: el calendario/medio de notificación concreto (email, etc.) se define en la
   Fase 8.
 
@@ -580,3 +603,49 @@ implementación:
 
 > Antes de implementar código relacionado con Next.js, consultar la guía correspondiente en
 > `node_modules/next/dist/docs/` (según `AGENTS.md`).
+
+---
+
+## 27. Calendario operativo (agenda, pendientes y cumplimiento)
+
+Centro del trabajo diario del asesor en `/agenda` (vistas Día/Semana/Mes/Agenda), con `/mi-jornada` como
+inicio del asesor. Decisión: **reutilizar** `Reunion` para las reuniones (no se duplica su lógica ni sus
+estados) y añadir **una sola entidad nueva** para pendientes genéricos con asignación normalizada. El
+calendario maneja **únicamente** dos tipos: **Reunión** y **Pendiente** (las llamadas de coordinación y sus
+metas se retiraron por completo el 2026-06-25; ver PROGRESS).
+
+- **Entidades** (`prisma`): `ActividadPendiente` (pendiente/tarea genérica del calendario),
+  `ActividadAsignacion` (una fila por asesor con su propio `estado` y `completadaAt` — completar para uno no
+  completa a los demás; métricas individuales), `ActividadInduccion` (enlace al mismo colegio) y
+  `ConfiguracionCumplimiento` (umbral diario, singleton). Enums `EstadoActividad`/`PrioridadActividad`. Las
+  reuniones del calendario son filas de `Reunion` (sin distinción de llamadas: el campo `esLlamada` y el enum
+  `ResultadoLlamada` se eliminaron). `VENCIDA` es **derivado** (no se persiste). FKs reales solo entre las
+  tablas nuevas; `colegioId`/`userId`/`planInduccionId` son scalars validados en servicio (mismo patrón que
+  `Diagnostico.creadoPorUserId`).
+- **Capas**: `modules/actividades` (repo/service/schemas/actions con núcleos `*Core` + wrappers
+  `requirePermission` + aislamiento), `modules/agenda` (`vista.ts` puro para el cálculo de vistas en hora de
+  Lima; `calendario-service` que **unifica** reuniones+pendientes en `CalendarEvent[]`; `calendario-actions`
+  para drag-reschedule), `modules/cumplimiento` (`calificacion.ts` pura + servicio que cuenta reuniones
+  REALIZADAS hoy y configuración del umbral). La UI del calendario es un componente cliente que navega por query
+  params (vista/fecha/asesores), arrastra para reprogramar y abre un drawer para crear/editar.
+- **Interacción Día/Semana** (`interaccion-calendario.ts`, pura y testeable): estados EXPLÍCITOS
+  **CLICK / DRAG / RESIZE / CREATE_RANGE** con umbral de arrastre de **6 px**. Un clic sobre un evento abre su
+  detalle (no mueve ni reprograma); el arrastre solo se activa al superar el umbral y persiste una sola vez al
+  soltar; el resize solo desde su handle inferior. Sin `draggable` nativo. Tras crear una reunión o finalizar
+  una revisión se **revalidan** las vistas que muestran los contadores (`/mi-jornada`, `/metas`, `/dashboard`,
+  `/agenda`, y las de diagnóstico/colegio) para reflejarlos sin recargar manualmente.
+- **Meta `REUNIONES_AGENDADAS`**: se cuenta por **`createdAt`** (cuándo se agendó) dentro del día (Lima), no por
+  la fecha de la reunión; atribuida al `responsableUserId` de cada copia (una por asesor con `grupoCalendarioId`).
+  Distinta del **cumplimiento diario**, que cuenta reuniones REALIZADAS por su fecha real.
+- **Autorización y aislamiento** (servidor, no solo UI): `agenda.ver` (calendario propio),
+  `agenda.ver_equipo` (jefatura superpone asesores), `actividades.gestionar` (crear/editar/reprogramar/
+  cancelar), `actividades.asignar` (asignar a otros/todos — jefatura), `cumplimiento.configurar`. Un asesor solo
+  ve/gestiona sus actividades y sus colegios; jefatura selecciona uno/varios/todos.
+- **Cumplimiento diario**: cuenta **solo** reuniones **realizadas** (cada una una vez; una reunión
+  con varias inducciones cuenta una vez); atribución al `responsableUserId`; zona `America/Lima`; una actividad
+  registrada retroactivamente cuenta en su **fecha real**; los pendientes genéricos **no** cuentan. Umbral
+  configurable (inicia en 4) **sin máximo** ni penalización: `realizadas ≥ umbral → BUENO`, `1..umbral-1 →
+  EN_PROGRESO`, `0 → REQUIERE_ATENCION`. Se conservan por separado `programadasHoy`, `agendadasHoy` y
+  `realizadasHoy` (la calificación usa `realizadasHoy`).
+- **Reprogramar**: conserva la fecha anterior y **no** crea un evento adicional para las métricas (reuniones vía
+  `reprogramarReunion` con su historial; pendientes guardan `fechaProgramadaAnterior`).

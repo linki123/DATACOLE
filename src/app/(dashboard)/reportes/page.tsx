@@ -10,7 +10,7 @@ import { REPORTE_LABEL, REPORTE_TIPOS } from "@/modules/reportes/types";
 
 export const metadata: Metadata = { title: "Reportes | Sistema de Gestión de Colegios" };
 
-const FILTRO_KEYS = ["desde", "hasta", "colegioId", "asesorProfileId", "ciudad", "estadoColegioId", "estadoTicket"] as const;
+const FILTRO_KEYS = ["desde", "hasta", "colegioId", "asesorProfileId", "ciudad", "estadoColegioId"] as const;
 
 function one(v: string | string[] | undefined): string {
   return (Array.isArray(v) ? v[0] : v ?? "").trim();

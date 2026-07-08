@@ -9,7 +9,622 @@
   acciones manuales pendientes).
 - **Fase actual**: ninguna. Proyecto cerrado a nivel de código.
 - **Próxima fase**: ninguna planificada. Lo pendiente es operativo/producción (ver matriz al final).
-- **Fecha**: 2026-06-22 (incremento post-Fase 10: matriz de recuperación + reglas de tickets).
+- **Fecha**: 2026-06-25 (último incremento: la Ruta de Inducciones pasa a checklist de criterios por inducción).
+
+## Incremento — Límite de colegios por asesor editable desde la UI (2026-07-02)
+
+### Alcance
+
+El límite de colegios por asesor (`AsesorProfile.maxColegios`) ahora se administra **desde la
+interfaz** (antes solo existía en BD, sin pantalla para editarlo). Además, a petición del usuario,
+el tope pasa de 50 a **60** para todos los asesores (existentes y futuros).
+
+### Cambios
+
+- **UI**: en la ficha del asesor (`/asesores/[id]`) se añade la sección «Límite de colegios» con
+  un campo editable, visible solo con permiso `asesores.gestionar`.
+- **Flujo** (respetando la arquitectura Action → Service → Repository):
+  - `src/modules/asesores/schemas/asesor-schema.ts` (nuevo): `actualizarMaxColegiosSchema` (Zod),
+    y constantes `MAX_COLEGIOS_DEFAULT = 60` y `MAX_COLEGIOS_LIMITE = 500` (tope defensivo).
+  - `src/modules/asesores/services/asesor-service.ts` (nuevo): `actualizarMaxColegiosCore`
+    (núcleo transaccional testeable: valida rango, existencia de asesor activo, no-op si no
+    cambia, y **audita** UPDATE dentro de la transacción) + `actualizarMaxColegios` (envoltura con
+    `requirePermission("asesores.gestionar")`).
+  - `src/modules/asesores/actions/asesor-actions.ts` (nuevo): `actualizarMaxColegiosAction`.
+  - `src/components/asesores/MaxColegiosForm.tsx` (nuevo): formulario cliente (`useActionState`).
+  - `src/modules/asesores/repositories/asesor-repository.ts`: `updateMaxColegios` (nuevo) y
+    `createProfile` ahora fija `maxColegios` explícitamente (default `MAX_COLEGIOS_DEFAULT`).
+  - `src/app/(dashboard)/asesores/[id]/page.tsx`: render de la nueva sección.
+- **Futuros asesores → 60**: garantizado a nivel de aplicación por `createProfile`.
+- **Asesores existentes → 60**: script puntual `scripts/subir-max-colegios.ts`
+  (`npm run subir:maxcolegios`). Ejecutado: 4 perfiles activos actualizados a 60.
+- **Esquema**: `prisma/schema.prisma` cambia `@default(50)` → `@default(60)` en `AsesorProfile`
+  por coherencia (fuente de verdad).
+
+### Decisión importante — migración NO creada (drift previo)
+
+`schema.prisma` ya tiene cambios sin migrar del trabajo en curso «metas diarias» (se retiró
+`Ticket`, se añadió `RevisionColegio`, etc.). Ejecutar `prisma migrate dev` habría empaquetado ese
+trabajo ajeno o pedido resetear la BD. Por eso **no se generó migración**: el cambio de `@default`
+se aplicará cuando el equipo migre el trabajo de metas; mientras tanto, el default efectivo lo
+garantiza `createProfile` y los existentes se ajustaron con el script. **Pendiente**: al crear la
+migración de «metas diarias» quedará incluido el `SET DEFAULT 60` de `maxColegios`.
+
+### Validaciones ejecutadas
+
+- `npx prisma format` ✅ · `npx prisma validate` ✅
+- `npx tsc --noEmit` ✅ · `npx eslint` (archivos del cambio) ✅
+- `npx vitest run src/modules/asesores` ✅ (4/4: actualiza+audita, no-op, NotFound, rango inválido)
+- `npm run subir:maxcolegios` ✅ (4 asesores → 60)
+
+### Riesgos / notas
+
+- No se ejecutó `npm run build` completo (Turbopack en dev ya sirve el cambio; el build depende del
+  refactor de metas en curso).
+- El tope defensivo (`MAX_COLEGIOS_LIMITE = 500`) es configurable en código si se necesitara mayor.
+
+## Incremento — Checklist de criterios en la Ruta de Inducciones (2026-06-25)
+
+### Alcance
+
+Cada inducción del plan deja de ser un bloque operativo y pasa a una **checklist de
+criterios**. La checklist aplica a los **criterios/tareas que pertenecen a cada inducción**
+(p. ej. la inducción «Web y Data» agrupa: Web actualizada, Transparencia institucional,
+Organigrama, Usuarios generales, Número de estudiantes). NO se tocó el diagnóstico AD/A/B/C.
+
+### Modelo de datos (`TareaPlan` = criterio)
+
+- Campos nuevos: `completado` (bool), `completadaAt`, `comentario`, `ultimaEdicionAt`,
+  `editadoPorUserId`.
+- Campos **retirados** del criterio: `avance` (%), `estadoTareaId` (estado manual),
+  `responsableUserId`, `proximaAccion`, `proximaFecha`, `acuerdos`, `observaciones`. La FK e
+  índice de `estadoTareaId` se eliminaron. El catálogo `EstadoTarea` queda **inerte**
+  (conservado para no romper su configuración; ya no lo usa ningún criterio).
+
+### Comportamiento
+
+- **Marcar**: `completado=true`, `completadaAt=now`, `ultimaEdicionAt=now`,
+  `editadoPorUserId=` usuario de la sesión. **Desmarcar**: `completado=false`,
+  `completadaAt=null`, actualiza fecha/autor y **NO borra el comentario**.
+- **Comentario**: opcional, se guarda al perder el foco o con el botón; muestra «Guardado».
+  Actualiza `ultimaEdicionAt` y `editadoPorUserId`. La fecha visible es la última edición real.
+- El **autor** SIEMPRE proviene de la sesión (no hay selector de responsable). Autorización en
+  servidor (`recuperacion.editar`) + aislamiento del asesor (solo sus colegios).
+- UI: fila compacta `[checkbox] Nombre · Última edición` con comentario plegable («Añadir
+  comentario»). El checkbox se deshabilita mientras guarda (evita doble marca).
+
+### Progreso (automático, no editable)
+
+- **Inducción** = criterios completados / criterios totales × 100. Estado derivado:
+  0 → PENDIENTE · algunos → EN_PROGRESO · todos → COMPLETADA (sin VENCIDA por criterio).
+- **Ruta (colegio)** = TODOS los criterios completados de TODAS las inducciones / total × 100
+  (no promedio de inducciones).
+
+### Aprovisionamiento
+
+Al crear el colegio se genera (transaccional e idempotente) su única Ruta con sus inducciones
+y los criterios de cada una desde la plantilla oficial (`generarPlanEnTx`). No hay botón de
+creación manual y NO se crea `RevisionColegio`.
+
+### Alertas
+
+Se retiraron `TAREA_PROXIMA`/`TAREA_VENCIDA` (los criterios no tienen fecha): detector, enlace,
+reglas del seed y valores del enum `TipoAlerta`. El atraso se cubre con `PLAN_ATRASADO`.
+
+### Migraciones (idempotentes, sin reset)
+
+- `20260625190000_tarea_checklist`: añade los campos de checklist, **migra** los datos
+  (`completado = avance>=100`; `observaciones → comentario`; fecha/autor desde `updatedAt`/
+  `responsableUserId` solo si hubo actividad, sin inventar fechas) y elimina las columnas
+  operativas (incluida la FK de `estadoTareaId`).
+- `20260625200000_alertas_sin_tareas`: borra alertas/reglas `TAREA_*` y reduce el enum
+  `TipoAlerta`.
+
+### Validaciones
+
+`lint` ✅ · `typecheck` ✅ (0) · `test` ✅ (242) · `test:integration` ✅ (166) · `build` ✅.
+Seed idempotente: **57 permisos, 7 reglas de alerta** (antes 9), 3 estados de tarea (catálogo
+inerte). QA en localhost: marcar/desmarcar/​comentar con fecha+autor automáticos, comentario
+conservado al desmarcar, «Guardado», progreso de inducción y de colegio automáticos, sin campos
+retirados, consola sin errores de aplicación.
+
+## Incremento — Simplificación estructural del sistema (2026-06-25)
+
+### 1) Renombre del módulo: «Recuperación» → «Ruta de Inducciones»
+
+Todo el texto VISIBLE cambia a **Ruta de Inducciones** (navegación, títulos, breadcrumbs, tarjetas,
+pestaña de Ficha 360, dashboard, configuración, reportes). La ruta técnica sigue siendo `/recuperacion` y
+los permisos/carpetas/modelo `PlanRecuperacion` no cambian (evita roturas). El nombre de la **plataforma**
+(«Sistema de Gestión y Recuperación de Colegios») se conserva por ser la marca del producto.
+
+### 2) Vista principal rediseñada (`/recuperacion`)
+
+Se eliminó la tabla horizontal grande. Ahora es una **lista de bloques colapsables por colegio**
+(`<details>` nativo, sin JS extra). Cada bloque muestra: nombre, estado general, avance total (barra),
+asesor, próxima acción/fecha y los conteos de inducciones **pendientes / en proceso / completadas**
+(derivados de las celdas). Al expandir, las inducciones individuales con su estado y enlace al detalle.
+Filtros reducidos a lo esencial (buscar, asesor, estado, solo atrasadas).
+
+### 3) Una sola Ruta de Inducciones vigente por colegio
+
+- **Causa de los duplicados**: lógica antigua de generación manual de planes. Hoy el plan se crea
+  **automáticamente** al registrar el colegio y se ENLAZA (no duplica) al finalizar un diagnóstico
+  (`asegurarPlanColegioEnTx`/`generarPlanEnTx`, idempotentes, capturan `P2002`). No existe acción ni botón
+  «Generar plan» manual.
+- **Restricción**: el índice único parcial `PlanRecuperacion_colegio_vigente_unico` garantiza **un solo
+  plan vigente por colegio** (control transaccional ya existente, verificado por prueba).
+- **Limpieza de datos** (migración `20260625170000_plan_unico_por_colegio`, idempotente, sin reset): por
+  colegio se conserva el plan VIGENTE (o el más reciente) y se eliminan los legacy duplicados aunque tengan
+  datos (cascade de inducciones/tareas/reportes/vínculos de reunión; reuniones/colegios/diagnósticos
+  intactos). Log por `RAISE NOTICE`. **Eliminado**: 1 plan legacy de *veritas* (CERRADO, no vigente, 9
+  inducciones); **conservado**: su plan vigente EN_PROGRESO.
+
+### 4) Eliminación del soporte operativo (Consultas, Incidencias, Bloqueos, Tickets/SLA)
+
+Retirados **del producto** (no ocultados): rutas/páginas, módulos (`soporte`, `tickets`, `ticket-config`),
+componentes, acciones, servicios, repositorios, **permisos** (15), **métricas** (5: consultas/incidencias/
+bloqueos registrados, bloqueos reportados, cuentas con bloqueos), **alertas** (12 tipos + reglas + valores
+del enum `TipoAlerta`), integración en **Mi jornada** (sección de soporte), en **Dashboard** (KPIs/SLA/
+gráfico de tickets), pestañas de **Ficha 360** (Soporte, Historial de tickets), **timeline** de inducción
+(consulta/incidencia/bloqueo), reportes («Tickets y SLA», columna de tickets) y pruebas/documentación.
+Se removió la **generación de tickets desde acuerdos** y el campo `Acuerdo.requiereTicket`.
+
+**Datos eliminados** (migraciones `20260625160000_remove_soporte_tickets` y `20260625180000_remove_soporte_permisos`,
+idempotentes, sin reset): se borraron alertas/reglas de los tipos retirados, se redujo el enum `TipoAlerta`,
+se eliminaron las tablas `Ticket`/`TicketEvento`/`TicketAdjunto`/`SlaPolicy`/`CategoriaTicket`/`Consulta`/
+`Incidencia`/`Bloqueo` (+ sus enums), se eliminó `Acuerdo.requiereTicket` y los permisos retirados (con sus
+asignaciones). **Preservados**: colegios, diagnósticos, inducciones, reuniones, acuerdos, usuarios y el
+catálogo `Prioridad` (lo usan los acuerdos). Verificado en BD: 0 tablas/enums/permisos de soporte, 0
+valores de alerta de ticket/bloqueo, reuniones y acuerdos intactos.
+
+### Alcance final
+
+Colegios · Diagnóstico · Revisiones · **Ruta de Inducciones** · Calendario · Reuniones · Pendientes ·
+Metas · Uso de módulos · Historial/Progreso. **No** es helpdesk ni ticketera.
+
+### Validaciones
+
+`lint` ✅ · `typecheck` ✅ (0) · `test` ✅ (245) · `test:integration` ✅ (165) · `build` ✅ (sin rutas de
+soporte). Seed idempotente: **57 permisos** (antes 72), **9 reglas de alerta** (antes 21), 3 prioridades, sin
+categorías/SLA. Pruebas nuevas (`plan-unico.integration`): plan único vigente, generación idempotente sin
+duplicados, índice único parcial, cliente Prisma sin modelos de soporte. Alertas reescritas a `PLAN_ATRASADO`.
+QA manual (localhost): nav muestra «Ruta de Inducciones» (sin Recuperación/Tickets/Consultas/Incidencias/
+Bloqueos/Seguimiento); `/tickets` y `/consultas` → **404**; `/recuperacion` rinde la vista de bloques
+colapsables; *veritas* muestra una sola ruta; consola sin errores.
+
+## Incremento — Fix de interacción del calendario y contadores diarios (2026-06-25)
+
+### A) Interacción del calendario (clic vs arrastre vs resize)
+
+- **Causa del bug**: en Día/Semana, el `pointerdown` sobre un evento entraba de inmediato en modo "mover"
+  fijando el nuevo inicio en la posición del clic (Y absoluta). Al soltar, como esa Y ≠ inicio real del
+  evento, se llamaba a reprogramar: un **clic** movía el evento y no abría el detalle. No había umbral de
+  arrastre ni separación de estados.
+- **Corrección**: controlador PURO y testeable `src/modules/agenda/interaccion-calendario.ts` con estados
+  explícitos **CLICK / DRAG / RESIZE / CREATE_RANGE** y umbral de **6 px**. En `CalendarioTimeGrid.tsx`: el
+  evento marca `data-calendar-event="true"` y el handle `data-resize-handle="true"`; `pointerdown`/`mousedown`/
+  `click` hacen `stopPropagation`; el drag solo se activa al superar el umbral; el detalle se abre en
+  `pointerup` cuando **no** hubo drag/resize; el movimiento conserva el punto de agarre (delta relativo) y solo
+  persiste si cambió; la cuadrícula ignora gestos `closest('[data-calendar-event="true"]')`. Sin `draggable`
+  nativo. Z-index explícito y preview durante el arrastre.
+
+### B) Contadores diarios que no se actualizaban
+
+- **Causa (Reuniones agendadas)**: el resolver `reunionesAgendadas` contaba por la **fecha de la reunión**, no
+  por cuándo se agendó. Una reunión creada hoy para una fecha futura no sumaba "hoy". **Fix**: cuenta por
+  **`createdAt`** dentro del día (America/Lima). **Atribución**: por `responsableUserId` (la copia del asesor);
+  con `grupoCalendarioId`, una por asesor; varias inducciones no multiplican; canceladas y reprogramar/editar
+  no inflan. El jefe que crea para otros no suma (salvo que sea asignado).
+- **Causa (Colegios revisados)**: el resolver era correcto (`RevisionColegio`), pero faltaba **revalidar** las
+  vistas. **Fix**: `crearEventoCalendarioAction` y `finalizarRevisionAction` revalidan `/mi-jornada`, `/metas`,
+  `/dashboard`, `/agenda` (+ `/diagnosticos`, `/diagnosticos/historial`, `/colegios/[id]` en revisiones).
+- **Mensajes con contador vivo**: al crear una reunión → «Reunión agendada. Reuniones agendadas hoy: X/4»; al
+  finalizar una revisión → redirección a la entrada del colegio con «Revisión registrada. Colegios revisados
+  hoy: X/15» o «…ya había sido contabilizado en la meta de hoy». La redirección evita el 404 que causaba quedar
+  en la ruta del borrador SIN_CAMBIOS (soft-deleted). Mi jornada usa el cálculo **vivo** (sin snapshot).
+
+### QA manual (localhost, usuario efímero `create:admin`, sin contraseñas en el repo)
+
+Calendario: crear reunión → aparece de inmediato y el aviso «Reuniones agendadas hoy: 1/4»; **clic** sobre el
+evento → abre el detalle **sin moverlo** (horario intacto). Mi jornada: «Reuniones agendadas» 0→1 sin reiniciar
+sesión. Revisión CON_CAMBIOS de un colegio nuevo → «Colegios revisados hoy: 2/15»; SIN_CAMBIOS de un colegio ya
+contado → «…ya había sido contabilizado…» (sin 404). Consola sin errores. Datos y usuarios efímeros de QA
+eliminados al terminar.
+
+### Validaciones
+
+`lint` ✅ · `typecheck` ✅ · `test` ✅ (261; +15 del controlador puro de interacción) · `test:integration` ✅
+(195; +7 de atribución/`createdAt`/grupo/cancelada/futuro/Lima y +1 de revisiones) · `build` ✅.
+
+## Incremento — Métrica de "Revisiones a colegios" con registro explícito (2026-06-25)
+
+### Problema corregido
+
+La meta diaria *Revisiones a colegios* se calculaba contando **colegios con una reunión** (resolver
+`cuentasRevisadas` sobre `Reunion`). Eso era incorrecto: **una reunión agendada ≠ revisión del diagnóstico**.
+La fuente pasa a ser un registro EXPLÍCITO creado solo con la acción del asesor «Finalizar revisión». Las
+reuniones alimentan **únicamente** `REUNIONES_AGENDADAS`.
+
+### Modelo de revisión
+
+- **`RevisionColegio`** (migración `20260625140000_revision_colegio`, idempotente, aplicada en dev y test;
+  sin `migrate reset`): `id`, `colegioId` (FK Restrict), `asesorUserId` (FK Restrict), `diagnosticoBaseId?`,
+  `diagnosticoNuevoId?`, `resultado` (`ResultadoRevision`: `SIN_CAMBIOS` | `CON_CAMBIOS`),
+  `cantidadCriteriosRevisados`, `cantidadCambios`, `porcentajeObservado`, `nivelObservadoCode/Nombre`,
+  `observacion?`, `revisadaAt`, `createdAt`. Historial **inmutable** (sin soft delete). Índices para el conteo
+  por asesor y día (`asesorUserId, revisadaAt`).
+- La migración además **elimina** la meta incorrecta (`code` `REVISIONES_COLEGIOS`, `metricaCode`
+  `CUENTAS_REVISADAS`) y sus snapshots (no existían válidos); el seed crea `REVISIONES_COLEGIOS_DIARIO`.
+
+### Flujo "Finalizar revisión" (servicio `revision-service`, transaccional e idempotente)
+
+- **Detección de cambios**: compara el borrador con el último diagnóstico finalizado (base) por criterio.
+- **Sin cambios** → pide confirmación (`Revisaste todos los criterios y no encontraste cambios. ¿Registrar la
+  revisión sin cambios?`). Al confirmar: descarta el borrador (cerrojo condicional), crea `RevisionColegio`
+  `SIN_CAMBIOS` con los valores observados de la base, **conserva intacto** el último finalizado y **no** crea
+  una copia idéntica.
+- **Con cambios** → finaliza el nuevo diagnóstico (flujo actual, reutilizando `finalizarEnTx`) y crea
+  `RevisionColegio` `CON_CAMBIOS` enlazando base y nuevo, en **una sola transacción**.
+- **Idempotencia ante doble clic**: el descarte condicional del borrador (sin cambios) y la finalización
+  condicional `BORRADOR→FINALIZADO` (con cambios) garantizan **una sola** revisión por borrador.
+- La acción `finalizarRevisionAction` reemplaza al antiguo botón «Finalizar diagnóstico» en
+  `/diagnosticos/[id]` (componente `FinalizarRevisionPanel`: estado «Revisión de hoy», confirmación sin
+  cambios, mensaje «Revisión registrada. Este colegio ya cuenta para tu meta de hoy.» y aviso cuando el
+  colegio ya fue contabilizado hoy).
+
+### Cálculo corregido
+
+- Resolver `revisionesColegios` (`metrica-repository`): colegios **distintos** con una `RevisionColegio` en el
+  periodo, **por asesor** y **día (America/Lima)**. Cuentan `SIN_CAMBIOS` y `CON_CAMBIOS`; un colegio cuenta
+  **máx. una vez** por asesor y día, aunque todas las revisiones queden en el historial.
+- Métrica `REVISIONES_COLEGIOS_DIARIO` (código estable) en `metrica-registry`; meta diaria objetivo **15**.
+  Resolver anterior `cuentasRevisadas` **eliminado**. No se inventaron revisiones históricas ni se convirtieron
+  reuniones existentes.
+
+### Mi jornada / Jefatura / Historial
+
+- **Mi jornada**: «Mis metas de hoy» muestra **solo** las dos oficiales (Reuniones agendadas X/4, Colegios
+  revisados X/15); «Colegios revisados» se obtiene de `RevisionColegio`, **nunca** de `Reunion`. Tarjeta
+  «Revisiones de hoy» (sin/con cambios, colegios pendientes) + acción rápida «Revisar colegio».
+- **Jefatura** (`/metas`, `metas.ver_global`): tabla «Revisiones por asesor (del día)» con reuniones
+  agendadas, colegios distintos revisados, sin/con cambios y cumplimiento frente a 4 y 15.
+- **Historial del colegio** (ficha de diagnóstico): «Revisiones registradas» con tipo (con/sin cambios),
+  fecha y hora, asesor, cantidad de cambios y enlace al diagnóstico relacionado.
+
+### Validaciones (todas en verde)
+
+`lint` ✅ · `typecheck` ✅ · `test` ✅ (246) · `test:integration` ✅ (188; +10 de `revision.integration`) ·
+`build` ✅ · `prisma validate`/`format` ✅. Pruebas nuevas: crear reunión/abrir diagnóstico/guardar borrador
+**no** suman revisiones; sin cambios y con cambios crean registro y cuentan; mismo colegio dos veces cuenta una
+vez (ambas en historial); 15 colegios → CUMPLIDA; aislamiento entre asesores; día en America/Lima; doble clic
+no duplica.
+
+## Incremento — Retiro de llamadas y metas obsoletas (2026-06-25)
+
+### Objetivo
+
+Eliminar **por completo y de forma definitiva** el flujo de *llamadas de coordinación* y cuatro metas
+retiradas, dejando el calendario con **solo dos tipos** (Reunión y Pendiente) y como **únicas metas
+diarias oficiales**: *Reuniones agendadas* (mín. 4/día) y *Revisiones a colegios* (mín. 15 colegios
+distintos/día). No deben quedar como inactivas ni en históricos; los seeds no las recrean.
+
+### Migración controlada (idempotente, transaccional, sin `migrate reset`)
+
+`prisma/migrations/20260625120000_remove_llamadas_metas/migration.sql` (aplicada con `migrate deploy` en dev
+y test). Orden seguro respetando FKs, dentro de la atomicidad DDL de Postgres:
+
+1. `DELETE` de alertas de llamadas (`Alerta` con `entidadTipo='REUNION'` y `entidadId` de llamadas).
+2. `UPDATE ReporteInduccion SET reunionId=NULL` para reportes que apuntaban a una llamada (no se borran).
+3. `DELETE` de acuerdos vinculados a llamadas (Restrict; 0 filas reales).
+4. `UPDATE Reunion SET origenLlamadaId=NULL` en reuniones normales generadas desde una llamada (la reunión
+   **se conserva**; solo se rompe el vínculo al origen).
+5. `DELETE FROM Reunion WHERE esLlamada=true` (cascada controlada de `ReunionInduccion`/`Reprogramacion`/
+   participantes de la propia llamada).
+6. `DELETE` de `MetaPeriodoSnapshot` y `Meta` de los códigos retirados.
+7. `DROP` de índices/columnas de llamada (`esLlamada`, `llamadaResultado`, `origenLlamadaId`, `planId`,
+   `contactoId`) y del enum `ResultadoLlamada`. Todo con `IF EXISTS` (re-ejecutable sin error).
+
+### Conteos antes de la migración (dev)
+
+| Tabla / dato | Antes | Eliminado | Después |
+| --- | --- | --- | --- |
+| `Reunion` (total) | 9 | 4 llamadas (`esLlamada=true`) | 5 reuniones normales |
+| `Reunion` normales (`esLlamada=false`) | 5 | 0 | 5 (intactas) |
+| `ReunionInduccion` | 3 | vínculos de las 4 llamadas | solo los de reuniones |
+| `Acuerdo` / `Alerta` / `Reprogramacion` de llamadas | 0 | 0 | 0 |
+| `Reunion` normal con `origenLlamadaId` | 1 | — | 1 (campo puesto a NULL, reunión intacta) |
+| `Meta` retiradas | 4 | 4 | 0 |
+| `MetaPeriodoSnapshot` retiradas | 0 | 0 | 0 |
+| Columnas de llamada en `Reunion` | 5 | 5 | 0 |
+| Enum `ResultadoLlamada` | 1 | 1 | 0 |
+
+Verificado tras aplicar y re-sembrar: `retiredMetasInDb=0`, `retiredSnapshots=0`, `residualReunionCols=[]`,
+`ResultadoLlamadaType=[]`, `reunionesTotal=5`.
+
+### Metas
+
+- **Eliminadas** (DB + snapshots + `metrica-registry` + resolvers + seed): `CUENTAS_CONTACTADAS`,
+  `REUNIONES_REALIZADAS`, `COMPROMISOS_REGISTRADOS`, `LLAMADAS_REGISTRADAS`, `LLAMADAS_EFECTIVAS`.
+- **Nueva métrica** `CUENTAS_REVISADAS` («Revisiones a colegios»): colegios **distintos** con al menos una
+  reunión no cancelada en el periodo. **⚠️ Corregido el 2026-06-25** (ver entrada siguiente): una reunión
+  agendada NO es una revisión; la métrica pasó a `REVISIONES_COLEGIOS_DIARIO` con fuente propia `RevisionColegio`.
+- **Seed de metas** ahora solo: diarias `Reuniones agendadas` (obj 4) y `Revisiones a colegios` (obj 15);
+  semanales/mensuales restantes sin cambios. Resolvers de reuniones/`cuentasAsesoradas` ya no filtran por
+  `esLlamada` (no existe).
+
+### Llamadas y bloques visuales retirados
+
+- Servicios/repos/acciones de llamada eliminados (`registrarLlamada(Core)`, `agendarReunionDesdeLlamada(Core)`,
+  `createLlamada`, `createReunionDesdeLlamada`, `validarInducciones`); `realizarReunion` ya no recibe
+  `llamadaResultado`; creación de evento de calendario siempre genera **reunión**.
+- Calendario (`ActividadDrawer`, `CalendarioApp`, `EditarEventoForm`, `colores`, `calendario-service/actions`):
+  **solo Reunión y Pendiente**; sin opción/forma/color/estado de «Llamada».
+- `Mi jornada`: sin acción rápida «Registrar llamada» ni tarjeta «Llamadas para reintentar».
+- Recuperación `/recuperacion/[id]`: eliminados el bloque **«Coordinación: llamada → reunión»** (+ componente
+  `LlamadaInduccionForm`) y el bloque **«Reportes de inducciones trabajadas»** (+ componente
+  `ReportesReunionCards`). **Se conservan** la entidad `ReporteInduccion`, el formulario/historial de reporte y
+  el timeline por inducción. El stepper del flujo es ahora **Reunión → Reporte → Completada**.
+- Motor puro `flujo-induccion.ts` reescrito: sin etapas/acciones de llamada (`POR_AGENDAR →
+  REUNION_PROGRAMADA → REUNION_CONFIRMADA → POR_REPORTAR → TAREAS_PENDIENTES → COMPLETADA`).
+- `TimelineTipo` sin `LLAMADA`.
+
+### Relaciones preservadas (no se tocaron)
+
+Reuniones normales, acuerdos, colegios, diagnósticos e inducciones; `ReporteInduccion` y sus reportes; el
+catálogo de **modalidades** de reunión —incluida la modalidad de canal **«Llamada»** (medio telefónico de una
+reunión, distinto de la llamada de coordinación retirada)— y la auditoría histórica (`AuditLog`, inmutable).
+
+### Validaciones (todas en verde)
+
+- `npm run lint` ✅ · `npm run typecheck` ✅ · `npm run test` ✅ (44 archivos / 246 pruebas) ·
+  `npm run test:integration` ✅ (30 archivos / 178 pruebas) · `npm run build` ✅ (1 warning preexistente de
+  `next.config.ts`, ajeno) · `npx prisma validate` ✅ · `npx prisma format` ✅.
+- Pruebas actualizadas a la nueva realidad (reuniones/`CUENTAS_REVISADAS`): `metas`, `reuniones-flujo`,
+  `evento-calendario`, `cumplimiento`, `jornada`, `evolucion`, `flujo-induccion` (puro + integración),
+  `timeline-induccion`.
+
+### Dato no eliminable
+
+Ninguno. La modalidad «Llamada» se conserva **intencionalmente** por ser un medio de contacto válido de una
+reunión (junto a WhatsApp/Correo/Videollamada/Presencial), no la llamada de coordinación retirada.
+
+## Incremento — Calendario operativo principal (2026-06-24)
+
+### Objetivo
+
+Un calendario tipo Google Calendar como centro del trabajo diario del asesor (vistas día/semana/mes/agenda),
+con pendientes genéricos asignables, integración con `/mi-jornada` y una métrica de cumplimiento diario
+configurable. **Reutiliza** `Reunion`/`esLlamada`/`ReunionInduccion` y sus estados (no duplica la lógica de
+llamadas/reuniones); solo añade la entidad de **pendientes genéricos**.
+
+### Decisiones (aprobadas por el usuario)
+
+- **Asignación múltiple con estado individual**: solo en la nueva entidad de pendientes (reuniones/llamadas
+  siguen con un único `responsableUserId`).
+- **Umbral diario**: configuración **dedicada** (`ConfiguracionCumplimiento`, inicia en 4, sin máximo).
+- **Reprogramar**: **drag & drop** (más reprogramación desde el panel de detalle).
+
+### Modelos nuevos (migración aditiva `20260624120000_actividades_calendario`, dev + test)
+
+- `ActividadPendiente` (título, descripción, `colegioId?`, prioridad, ubicación/enlace, recordatorio,
+  `fechaProgramada`, `fin?`, `fechaProgramadaAnterior`, `creadorUserId`, soft delete).
+- `ActividadAsignacion` (normalizada: una fila por asesor, `estado` individual `EstadoActividad`,
+  `completadaAt`; único `(actividadId,userId)`).
+- `ActividadInduccion` (enlace actividad↔inducción del mismo colegio; único `(actividadId,planInduccionId)`).
+- `ConfiguracionCumplimiento` (singleton `code=DEFAULT`, `umbralDiario`).
+- Enums `EstadoActividad` (PENDIENTE/REALIZADA/CANCELADA/REPROGRAMADA; VENCIDA es derivado) y
+  `PrioridadActividad` (BAJA/MEDIA/ALTA). FKs reales solo entre las tablas nuevas; `colegioId`/`userId`/
+  `planInduccionId` son scalars validados en servicio (patrón existente; sin tocar User/Colegio/PlanInduccion).
+
+### Permisos nuevos (seed idempotente; jefes = ALL)
+
+- `agenda.ver` (calendario propio — ASESOR, COMERCIAL), `agenda.ver_equipo` (superponer asesores — jefatura),
+  `actividades.gestionar` (crear/editar/reprogramar/cancelar pendientes — ASESOR + jefatura),
+  `actividades.asignar` (asignar a otros/todos — jefatura), `cumplimiento.configurar` (umbral — jefatura).
+
+### Backend
+
+- `modules/actividades` (repo/service/schemas/types/actions): núcleos `*Core(client,…)` + wrappers con
+  `requirePermission` y aislamiento (`resolverRestriccionAsesor`). El asesor solo crea/gestiona lo suyo y con
+  sus colegios; jefatura asigna a uno/varios/todos. Estado **por asignación** (idempotente). Reprogramar
+  conserva la fecha anterior. Auditoría transaccional.
+- `modules/agenda`: `vista.ts` (cálculo PURO de las vistas en hora de Lima), `calendario-service.ts`
+  (unifica reuniones+pendientes en `CalendarEvent[]`, deriva VENCIDA, superpone asesores para jefatura) y
+  `calendario-actions.ts` (drag-reschedule unificado: reuniones → `reprogramarReunion`; pendientes →
+  `reprogramarActividad`).
+- `modules/cumplimiento`: `calificacion.ts` (PURO: BUENO/EN_PROGRESO/REQUIERE_ATENCION, sin máximo),
+  repo+service (cuenta llamadas+reuniones **REALIZADAS hoy** por `fecha` real en `America/Lima`; conserva
+  `programadasHoy`/`agendadasHoy`/`realizadasHoy`) y configuración del umbral.
+
+### UI
+
+- `/agenda` reescrita: vistas **Día/Semana/Mes/Agenda**, botón **Hoy**, anterior/siguiente, selector de fecha,
+  **crear al pulsar un día/espacio**, **drag & drop** para reprogramar, **drawer** de creación
+  (pendiente completo con inducciones + reunión vía `crearReunion`), panel de detalle con acciones por
+  asignación, **checklist de asesores** (jefatura) con superposición y colores por dueño, colores por tipo/estado
+  (turquesa/naranja/ámbar/verde/rojo), y **agenda vertical en móvil** para mes/semana.
+- `/mi-jornada`: **Siguiente actividad**, **Progreso diario** (realizadas hoy + estado Bueno/En progreso/
+  Requiere atención + objetivo), **acciones rápidas**, y **pendientes de hoy**.
+- `/configuracion/cumplimiento` (nueva pestaña en Configuración) para el umbral. Sidebar: «Agenda» → **Calendario**
+  con permiso `agenda.ver`.
+
+### Pruebas / validaciones (todas en verde)
+
+- `typecheck` ✓ · `lint` ✓ · `test` **243** (incluye `vista` 7 y `calificacion` 6) ·
+  `test:integration` **172** (incluye `actividad` 5: multi-asignado con estado individual, idempotencia de
+  marcado, reprogramación conserva fecha, aislamiento por colegio, inducción de otro colegio rechazada; y
+  `cumplimiento` 5: realizadas hoy, fecha real, una reunión con varias inducciones = 1, 4→BUENO + aislamiento,
+  pendientes no cuentan) · `build` ✓ (rutas `/agenda`, `/configuracion/cumplimiento`).
+
+### Corrección — alineación con la especificación (2026-06-24)
+
+- **Formulario mínimo de 3 tipos** (`Reunión`/`Llamada`/`Pendiente`) desde `Nueva actividad` y desde un bloque
+  horario. Se **quitaron** del formulario: prioridad, modalidad, ubicación física, responsable (asesor),
+  estado y recordatorio. Valores automáticos: `estado=PENDIENTE/PROGRAMADA`, `recordatorio=60 min`,
+  `responsable=usuario autenticado`, modalidad no requerida. Campos: título, tipo, colegio (con búsqueda),
+  inducciones (multiselect filtrado por colegio, deshabilitado sin colegio), inicio/fin (precargados del
+  calendario), descripción; **Reunión** añade enlace de videollamada; **Llamada** no pide resultado al agendar.
+- **Creación directa de llamadas** desde el calendario: nueva `Reunion` con `esLlamada=true`, `PROGRAMADA`, sin
+  resultado (se registra al marcarla realizada vía `realizarReunion` con `llamadaResultado`). No se creó otro modelo.
+- **Rejilla horaria** en Día/Semana (`CalendarioTimeGrid`): clic en una franja crea con duración por defecto;
+  arrastrar crea un rango; arrastrar el evento lo mueve (reprograma, conserva historial); el borde inferior
+  cambia la duración (`Reunion.fin`/`ActividadPendiente.fin`, migración aditiva `20260624170000_reunion_fin_recordatorio`).
+- **Asignación múltiple para reuniones y llamadas** (no solo pendientes): jefatura (`actividades.asignar`)
+  asigna a uno/varios/todos; se crea **una `Reunion` por asesor** (asignación normalizada, sin IDs por coma),
+  de modo que **cada asesor conserva su propio estado y su atribución de cumplimiento** sin tocar la máquina de
+  estados ni la métrica existentes.
+- **Detalle rápido**: título, tipo, colegio, inducciones, horario, enlace y estado; acciones Abrir enlace,
+  Marcar realizada (la llamada registra su resultado aquí), Editar (ficha de la reunión), Reprogramar y Cancelar.
+
+### Integridad — fecha real de cumplimiento y agrupación de asignaciones (2026-06-24)
+
+Migración aditiva `20260624190000_reunion_realizada_grupo` (dev + test): `Reunion.realizadaAt` y
+`Reunion.grupoCalendarioId` (+ índices).
+
+- **Fecha real de realización**: la métrica `realizadas hoy` cuenta por `realizadaAt` (no por la fecha
+  programada). `realizadaAt` se fija al marcar REALIZADA (hora real de la operación; las llamadas registradas
+  desde recuperación toman su `fecha`). Fecha real **manual** permitida solo con permiso (`actividades.asignar`,
+  jefatura) y validada (no futura); la operación queda en auditoría. `programadas hoy` sigue usando la fecha
+  programada y `agendadas hoy` la fecha de creación. Ejemplo: programada 25/06 y realizada 26/06 → cuenta el 26/06.
+- **Agrupación de asignaciones múltiples**: al asignar a varios asesores se crea una `Reunion` por asesor
+  enlazadas por `grupoCalendarioId` (normalizado, sin CSV). El panel de edición permite **“solo esta asignación”**
+  o **“todas las del grupo”**; al editar el grupo se sincronizan título, colegio, inducciones, horario,
+  descripción, enlace y recordatorio, pero **no** el estado individual, el resultado de la llamada, `realizadaAt`
+  ni las observaciones de ejecución (las copias REALIZADAS/CANCELADAS no se tocan). Cancelar o reprogramar una sola
+  no afecta a las demás (la reprogramación grupal no duplica métricas: sigue habiendo una `Reunion` por asesor).
+- **Edición de pendientes** desde el panel: título, colegio, inducciones, descripción, fecha e inicio/fin
+  (prioridad, modalidad, ubicación, responsable y recordatorio quedan ocultos/automáticos).
+- **Acciones nuevas**: `actualizarEventoCalendario(una|grupo)`, `getEventoReunionEditable`, `realizadaAt` manual
+  en `realizarReunion`. UI: formularios de edición en el panel (reunión/llamada con alcance; pendiente completo)
+  con precarga vía acciones; `colores.ts`/`form-parts.tsx` compartidos.
+
+### QA manual (localhost, navegador)
+
+`npm run dev` + admin de jefatura creado con `create:admin` (credenciales por entorno, sin contraseñas en el
+repo). Verificado en el navegador: login; el calendario (rejilla Día/Semana 07–21, Hoy/navegación/selector de
+fecha, vistas, checklist de asesores, leyenda); **crear reunión / llamada / pendiente** desde el drawer (sin
+prioridad/modalidad/ubicación/responsable/estado/recordatorio; inicio/fin precargados); la **llamada no pide
+resultado** al agendar y sí al marcarla realizada; **jefatura asigna a varios** (grupo, copias con color por
+dueño); **marcar realizada** pone el evento en verde y **completar una no completa la otra** (Niurka realizada /
+Alvaro pendiente); `realizadaAt` alimenta el día correcto (**Mi jornada → Realizadas hoy: 1, En progreso**);
+detalle rápido y **edición de pendiente** (precargada y guardada); **vista móvil** (agenda vertical por día);
+**consola sin errores** (solo avisos preexistentes de Recharts en el dashboard). El arrastre/redimensionar de la
+rejilla está cubierto por las pruebas puras de cálculo (no automatizado por puntero en el navegador).
+
+### Pruebas / validaciones (todas en verde)
+
+- `typecheck` ✓ · `lint` ✓ · `test` **248** · `test:integration` **180** · `build` ✓.
+- Nuevas integraciones: cumplimiento por `realizadaAt` (cuenta por fecha real, no programada); grupo comparte
+  `grupoCalendarioId`; editar una asignación no afecta a las demás; editar el grupo sincroniza campos
+  compartidos pero conserva estado/realización individuales y no duplica; edición completa de pendiente.
+
+### Limitaciones reales
+
+- La rejilla confirma mover/redimensionar al soltar (sin “fantasma” en vivo salvo al crear). En la rejilla, dos
+  copias de un grupo a la misma hora se solapan visualmente (no hay disposición lado a lado).
+- El umbral de cumplimiento sigue siendo **global** (no por asesor).
+- La fecha real **manual** se acepta vía servicio/permiso; aún no hay una pantalla específica para “deshacer”
+  una realización (la corrección se hace re-marcando con fecha; todo queda en auditoría).
+
+## Incremento — Diagnóstico de uso visible y persistente (2026-06-24)
+
+### Objetivo
+
+Hacer el diagnóstico **fácil de encontrar, abrir, continuar y comparar**, reutilizando el motor
+existente (precarga desde el último finalizado, `diagnosticoAnteriorId`, estado vigente por
+inducciones, `getComparacionDiagnostico`, cálculo y permisos). Sin motor paralelo, sin criterios
+hardcodeados, sin crear diagnósticos al visitar páginas.
+
+### Accesos añadidos (visibilidad)
+
+- **Sidebar, grupo "Colegios"**: nuevos atajos **"Diagnóstico de uso"** (`/diagnosticos`) e
+  **"Historial de diagnósticos"** (`/diagnosticos/historial`), ambos con permiso `diagnosticos.ver`
+  (iconos nuevos `diagnostico`/`historial` en `AppChrome`).
+- **Hub `/diagnosticos`**: selector de colegio (filtrable) con `[Nuevo diagnóstico]`
+  `[Diagnóstico de uso]` `[Historial]` + acceso al historial general.
+- **Ficha 360 → pestaña Diagnóstico**: `[Realizar diagnóstico]` (abre la pantalla de entrada del
+  colegio) y `[Ver historial]`, además del historial reciente en línea.
+
+### Persistencia por colegio (sin crear al visitar)
+
+- Nueva pantalla de **entrada por colegio** `/diagnosticos/colegio/[colegioId]`:
+  1. Si hay **borrador activo** → redirige a ese mismo borrador (continúa sin perder datos).
+  2. Si no hay borrador → muestra el **último finalizado** y permite `Nueva revisión`.
+  3. Si nunca hubo diagnóstico → permite `Realizar primer diagnóstico` (criterios `SIN_EVALUAR`).
+  - Visitar la pantalla **no crea registros**: la revisión solo se crea al pulsar el botón.
+- La nueva revisión reutiliza `crearBorradorCore` (copia notas del último finalizado, aplica la
+  sugerencia vigente por inducciones, enlaza `diagnosticoAnteriorId`). Un borrador por colegio se
+  garantiza con la comprobación existente (`findExistingDraft` → `ConflictError`); doble clic
+  mitigado por `SubmitButton`/`ConfirmSubmit` (anti-duplicado).
+
+### Editor del borrador (más claro)
+
+- `DiagnosticoExecForm` ahora diferencia por criterio **Última revisión / Sugerencia por
+  recuperación / Valor de esta revisión**, muestra el **cambio en vivo** (Mejoró/Empeoró/Sin
+  cambios/Nuevo/Sin evaluar) y un **resumen** en la barra fija (mejoras, retrocesos, sin evaluar).
+  El contexto (`getContextoRevision`) se calcula en servidor; el cálculo definitivo sigue al
+  finalizar.
+
+### Historial y comparación
+
+- `/diagnosticos/historial`: filtros **colegio** (obligatorio), **asesor** (solo jefatura) y **rango
+  de fechas**; un único **gráfico de línea** (porcentaje por revisión, tooltip con nivel, estado
+  vacío, responsive); tabla/tarjetas con fecha, autor, %, nivel, mejoras/retrocesos/sin cambios y
+  `Ver` → detalle (que ya muestra la comparación contra la base con `ComparacionDiagnosticoPanel`).
+
+### Archivos creados
+
+- `src/app/(dashboard)/diagnosticos/page.tsx` (hub),
+  `src/app/(dashboard)/diagnosticos/colegio/[colegioId]/page.tsx` (entrada por colegio),
+  `src/app/(dashboard)/diagnosticos/historial/page.tsx` (historial + evolución).
+- `src/components/diagnosticos/DiagnosticoHubPicker.tsx` (selector cliente),
+  `src/components/diagnosticos/EvolucionDiagnosticoChart.tsx` (gráfico de línea, Recharts).
+- `src/modules/diagnosticos/historial.ts` (construcción **pura** del historial/encadenado),
+  `src/modules/diagnosticos/__tests__/historial.test.ts` (unitario).
+
+### Archivos modificados
+
+- `src/modules/diagnosticos/services/diagnostico-service.ts` (+`getEntradaDiagnostico`,
+  `getContextoRevision`, `getHistorialDiagnosticos`, `getDiagnosticoFiltrosOpciones`; usa el builder
+  puro).
+- `src/modules/diagnosticos/repositories/diagnostico-repository.ts` (+`findActiveDraftId`,
+  `findUltimoFinalizadoResumen`, `listFinalizadosParaHistorial`).
+- `src/components/diagnosticos/DiagnosticoExecForm.tsx` (contexto + resumen en vivo),
+  `src/components/diagnosticos/DiagnosticoColegioSection.tsx` (botones de la ficha),
+  `src/app/(dashboard)/diagnosticos/[id]/page.tsx` (pasa el contexto al editor),
+  `src/components/layout/nav-items.ts` y `src/components/layout/AppChrome.tsx` (accesos + iconos),
+  `src/modules/diagnosticos/__tests__/diagnostico-flujo.integration.test.ts` (2 casos nuevos).
+
+### Migraciones
+
+- **Ninguna.** El modelo ya soportaba todo (`diagnosticoAnteriorId`, `DiagnosticoVigente`). No se
+  añadió índice único parcial para el borrador: la guarda de aplicación + anti-duplicado de UI
+  cubren el caso; añadirlo se deja como mejora opcional (evita migración sin necesidad técnica real).
+
+### Pruebas / validaciones (todas en verde)
+
+- `npm run typecheck` ✓ · `npm run lint` ✓.
+- `npm run test` → **230** (incluye `historial.test.ts`: encadenado, mejoras/retrocesos/sin cambios,
+  primer diagnóstico, autor).
+- `npm run test:integration` → **162** (incluye en `diagnostico-flujo`: tercera revisión copia la
+  segunda + segunda creación rechazada/no duplica).
+- `npm run build` ✓ (rutas nuevas `/diagnosticos`, `/diagnosticos/colegio/[colegioId]`,
+  `/diagnosticos/historial`). 1 warning preexistente de Turbopack (`next.config.ts`/NFT, ajeno).
+
+### Decisiones
+
+- "Nuevo diagnóstico" y "Diagnóstico de uso" comparten destino (la pantalla de entrada decide
+  continuar/crear) por ser intenciones equivalentes; la pantalla nunca crea al visitarse.
+- El builder de historial se extrajo a un módulo **puro** (`historial.ts`) porque los wrappers de
+  servicio usan el `prisma` global (no testeable contra la BD de pruebas); así se prueba el
+  encadenado de comparación de forma aislada.
+
+### Pendientes / siguiente acción recomendada
+
+- (Opcional) Índice único parcial `Diagnostico(colegioId) WHERE estado='BORRADOR'` para blindar el
+  "un borrador por colegio" ante concurrencia real (hoy mitigado por app + UI).
+- Verificación manual end-to-end en el navegador (login, abrir colegio, crear/continuar borrador,
+  finalizar, ver historial y gráfico).
 
 ## Documentos revisados
 
@@ -1134,6 +1749,640 @@ crea **automáticamente** al finalizar el diagnóstico. Sin cambiar las fórmula
   tareas) y omite inactivas; responsable = asesor / sin asesor null; segundo diagnóstico no duplica
   (seguimiento); creación concurrente → un solo plan; plantilla modificada no altera el plan;
   reparación idempotente; permisos (estructura/responsable/reparación) y aislamiento del asesor.
+
+---
+
+## UX — Fase 2: Ficha 360 en tabs, Dashboard, Mi jornada y Diagnóstico (2026-06-23) ✅
+
+Segunda fase del rediseño (sin tocar reglas/cálculos/permisos/servicios; reutiliza componentes).
+
+- **Ficha 360 del colegio** `/colegios/[id]` → **tabs por URL** (`?tab=`): Resumen · Diagnóstico ·
+  Recuperación · Actividades · Soporte · Uso de módulos · Historial. Cada tab **carga solo su sección**
+  (server-side) y respeta permisos/aislamiento; los tabs se muestran según permiso. El tab **Resumen** deja
+  solo el `Resumen360` + asesor + «Editar datos» en acordeón. Ya no carga todo a la vez.
+- **Dashboard ejecutivo** reducido: **«Requiere atención»** (solo excepciones accionables >0, con enlace
+  directo y punto rojo/ámbar) + **4 indicadores clave**; el resto de KPIs, gráficos y filtros pasan a
+  **«Ver más»** colapsable. Menos de 12 tarjetas visibles → foco en lo accionable.
+- **Mi jornada** reorganizada: **Trabajo de hoy** (reuniones + reintentos) → **Requiere atención**
+  (soporte priorizado + vencidas/por confirmar/sin reporte) → **Mis metas** (5 KPIs) → **«Ver más»**
+  (contadores de soporte colapsados). Sin estadísticas globales.
+- **Diagnóstico** (`DiagnosticoExecForm`): módulos **colapsables** (abiertos solo los que tienen criterios
+  **«Sin evaluar»**; los completos, cerrados con badge «Completo»), criterios separados con divisores,
+  indicador **«Sin evaluar»** por criterio (ámbar) y **barra de acciones persistente** (sticky) con el
+  progreso. La comparación anterior/actual + «Basado en…» ya estaban (fase previa).
+- Validación: `lint` 0 · `typecheck` ok · `test` **225** · `test:integration` **160** · `build` ok.
+
+### Siguiente grupo (sin volver a pedir prioridad): listados y formularios de Soporte + Uso
+Consultas/Incidencias/Bloqueos/Tickets/Uso de módulos → tarjetas en móvil, `FilterDrawer` (filtros
+secundarios), `ActionMenu` (overflow), formularios por secciones. Los primitivos
+(`CollapsibleSection`, `DetailGrid`, `Tabs`, tabs por URL) ya están listos. **QA MCP**: sin credenciales.
+
+---
+
+## UX — Navegación + fundamentos de divulgación progresiva (2026-06-23) ✅ (primera fase)
+
+Primera fase del rediseño integral: navegación por áreas + primitivos compartidos para «mostrar menos»,
+aplicados a la página más saturada. Sin tocar reglas/cálculos/permisos/servicios.
+
+- **Navegación reorganizada** (`nav-items.ts`) en grupos funcionales **Inicio** (Dashboard/Mi jornada,
+  Agenda, Alertas) · **Colegios** (Colegios, Recuperación) · **Seguimiento** (Consultas, Incidencias,
+  Bloqueos, Tickets) · **Análisis** (Metas, Uso de módulos, Reportes) · **Administración** (Entregables,
+  Asesores, Usuarios, Roles, Configuración). Adaptada a permisos; sin rutas nuevas ni cambios de permiso;
+  un grupo sin ítems se omite. (Diagnósticos se abren desde la ficha del colegio.)
+- **Componentes compartidos nuevos** (consolidan estilos, sin duplicar): `CollapsibleSection` (acordeón
+  nativo `<details>` — sin JS, accesible por teclado, respeta `prefers-reduced-motion`) y `DetailGrid`
+  (rejilla de solo lectura con fondo neutro, distingue info de campos editables). El resto del sistema
+  visual ya existía (`PageHeader`, `StatCard`, `StatusBadge`, `EmptyState`, `Tabs`, `Skeleton`,
+  `SectionCard`, `Breadcrumbs`, `Pagination`).
+- **Divulgación progresiva en `/recuperacion/[id]`**: la ficha de inducción muestra siempre el stepper +
+  siguiente acción + tareas; **Coordinación, Reportes trabajados, Nuevo seguimiento, Reporte/historial y
+  Timeline** pasan a secciones **colapsables**, abiertas solo cuando son la siguiente acción lógica
+  (p. ej. Coordinación si toca llamar/agendar; Completar reporte si viene de una reunión). Menos saturación,
+  misma funcionalidad.
+- Validación: `lint` 0 · `typecheck` ok · `test` **225** · `test:integration` **160** · `build` ok.
+
+### Pendiente (rediseño profundo por página — iterativo, no bloqueante)
+Aplicar el mismo patrón al resto: **ficha 360 en tabs** (Resumen/Diagnóstico/Recuperación/Actividades/
+Soporte/Uso/Historial), **diagnóstico con módulos colapsables** + dos columnas anterior|actual,
+**listados → tarjetas en móvil** + `FilterDrawer` para filtros secundarios, `StickyActions`,
+`ActionMenu` (overflow), `ResponsiveDataList`. Los primitivos (`CollapsibleSection`, `DetailGrid`,
+`Tabs`) y la navegación ya están listos para construirlo página por página. **QA MCP Browser**: sin
+credenciales de prueba.
+
+---
+
+## Diagnóstico — Corrección del flujo de creación + comparación (2026-06-23) ✅
+
+Al crear un diagnóstico nuevo ya NO empieza vacío ni todo en C: se **precarga del último**
+diagnóstico finalizado del colegio y se guarda como un **snapshot independiente** enlazado al anterior.
+
+### Migración aditiva `20260623220000_diagnostico_anterior`
+- `Diagnostico.diagnosticoAnteriorId` (+ índice) → relación opcional al diagnóstico **base**. El anterior
+  permanece **intacto**.
+
+### Flujo corregido (`crearBorradorCore`)
+- Toma el **último diagnóstico FINALIZADO** del colegio como base y precarga la calificación de cada
+  criterio. Si existe **estado vigente** (evolución por inducciones) se usa como valor **sugerido** por
+  encima del anterior. Guarda **todos** los criterios activos (aunque no cambien) → snapshot completo.
+- **Criterio activo nuevo** (no estaba en la base) → `SIN_EVALUAR` (calificación null; finalizar lo
+  exige, sin asignar C). **Criterio desactivado** → no se copia al nuevo; el histórico anterior lo
+  conserva. No mezcla colegios. Enlaza `diagnosticoAnteriorId`. Primer diagnóstico: sin base, SIN_EVALUAR.
+- El diagnóstico finalizado sigue siendo inmutable; recálculo de puntaje/%/nivel ya existente.
+
+### Comparación
+- `comparacion.ts` (puro): por criterio nota anterior→actual, diferencia y estado
+  MEJORO/EMPEORO/SIN_CAMBIOS/NUEVO/SIN_EVALUAR; agrega por módulo y totales.
+- `getComparacionDiagnostico(id)` (servicio, aislado): compara con `diagnosticoAnteriorId`
+  (porcentaje/nivel anterior vs actual + por módulo + totales).
+- **UI**: `ComparacionDiagnosticoPanel` en `/diagnosticos/[id]` (resumen de evolución con KPIs, módulos
+  agrupados y criterios anterior→actual con **icono + texto + color**, no solo color) + indicador
+  «Basado en el diagnóstico del DD/MM/YYYY».
+
+### Pruebas y validación
+Unit (2) comparación; integración (5): precarga + anterior intacto + criterios sin cambio guardados +
+vigente sugerido + primer diagnóstico SIN_EVALUAR + criterio nuevo SIN_EVALUAR + desactivado conserva
+histórico + no mezcla colegios. `lint` 0 · `typecheck` ok · `test` **225** · `test:integration` **160** ·
+`build` ok.
+
+### Pendiente (rediseño visual profundo de la pantalla, no bloqueante)
+La corrección del flujo + la comparación (resumen, por módulo, anterior→actual) están entregadas. Falta
+la reorganización visual completa pedida: **acordeones por módulo** colapsables, tarjetas por criterio
+con diferenciación lectura/edición (badges turquesa/naranja/ámbar/verde/rojo), **navegación lateral/
+índice** de módulos, **barra de acciones persistente** y la vista **dos columnas** anterior|actual. Es
+un trabajo de front extenso; el backend y los datos para construirlo ya están disponibles.
+
+---
+
+## Diagnóstico — Evolución automática desde el avance de inducciones (2026-06-23) ✅
+
+El asesor ya no vuelve al diagnóstico a cambiar notas: el diagnóstico **vigente** evoluciona solo,
+criterio por criterio, según el avance real de las inducciones vinculadas. El diagnóstico finalizado
+permanece **inmutable** (snapshot histórico).
+
+### Migración aditiva `20260623210000_diagnostico_evolucion` (dev + test)
+- **Config administrable**: `CriterioInduccionVinculo` (criterio↔inducción; único parcial → config
+  duplicada rechazada) + `CriterioEvolucionRegla` (por nota B/A/AD: condiciones tarea iniciada/completa,
+  reunión realizada, reporte completo, evidencia, conformidad).
+- **Estado vigente** (evoluciona): `DiagnosticoVigente` (+ `DiagnosticoVigenteDetalle`: notaInicial,
+  notaVigente, origen DIAGNOSTICO/AUTOMATICO/MANUAL, estado VIGENTE/REVISION_REQUERIDA) sembrado desde el
+  último diagnóstico FINALIZADO. `DiagnosticoEvolucionLog` (criterio, nota anterior/nueva, motivo,
+  inducción/reunión/reporte, usuario, origen automático, fecha).
+
+### Motor + servicio (validados)
+- **Motor puro** `evolucion.ts`: por inducción elige la **nota más alta** cuyas condiciones se cumplen;
+  combina varias inducciones (máx). **No degrada**: si lo ganado < lo vigente y el origen era AUTOMÁTICO
+  → **REVISION_REQUERIDA** (conserva la nota); MANUAL/DIAGNOSTICO no se degradan. Idempotente.
+- **Servicio** `evaluarColegioCore` (transaccional): siembra el vigente, evalúa criterio por criterio
+  (no por % general), aplica no‑degradación, **recalcula** puntaje/porcentaje/nivel (escala AD=4/A=3/B=2/
+  C=0; rangos del snapshot) y **registra cada cambio**. `ajustarNotaManual` (permiso `diagnosticos.ajustar`
+  + motivo) marca origen MANUAL y audita. Aislado por colegio; **no toca** el diagnóstico histórico.
+- **Eventos conectados**: tras **registrar reporte** y tras **reunión realizada** (hook que no aborta la
+  operación). Acción explícita **«Re‑evaluar diagnóstico»** disponible. La evaluación lee el avance de
+  tareas y la evidencia en el momento, por lo que cambios de tarea/evidencia se reflejan en el siguiente
+  evento o re‑evaluación.
+
+### Interfaz y permisos
+- **`/configuracion/diagnostico-evolucion`** (permiso `diagnosticos.evolucion.configurar`): alta de
+  vínculos + matriz de condiciones por nota + listado/eliminación.
+- **`/recuperacion/[id]`**: sección «Diagnóstico vigente» (criterio · inicial · vigente ▲ · origen ·
+  estado, con badge **Revisión requerida**) + botón re‑evaluar.
+- Permisos nuevos (seed 67): `diagnosticos.ajustar`, `diagnosticos.evolucion.configurar` (jefatura).
+  El asesor **no** puede editar notas automáticas.
+
+### Pruebas y validación
+Unit (8): motor (sin avance/B/A/AD, no degradación, idempotencia, MANUAL). Integración (5): C→B→A→AD +
+idempotente + recálculo %/nivel + histórico intacto; retirar evidencia → REVISION (no degrada); otro
+colegio no se toca; config duplicada rechazada; ajuste MANUAL audita.
+`lint` 0 · `typecheck` ok · `test` **223** · `test:integration` **155** · `build` ok · seed **67 permisos**.
+
+### Pendiente (no bloqueante)
+- Hooks directos en **tarea** (iniciar/completar/reabrir) y **evidencia** add/remove (hoy se reflejan en
+  el siguiente reporte/reunión o con «Re‑evaluar»); **alerta `DIAGNOSTICO_REVISION`** en el generador
+  (hoy la revisión se muestra en la ficha); enlace de la config en la navegación (accesible por URL).
+
+---
+
+## M20 — Integraciones: importaciones, configuración, historial, exportaciones y alertas (2026-06-23) ✅
+
+Completa la administración de M20 desde la app (reutiliza el núcleo validado; sin tocarlo).
+
+- **Historial de importaciones** `/uso-modulos/importaciones` (lista + filtros server-side: periodo, estado,
+  tipo, modo, con/sin errores, fechas; paginación) y `/uso-modulos/importaciones/[id]` (resumen del lote +
+  errores por fila). Gating por `uso_modulos.importar`.
+- **Descarga de errores** del lote en **CSV anti‑fórmula** (`/uso-modulos/importaciones/[id]/errores`,
+  columnas fila/columna/valor/codigo_error/mensaje; neutraliza `= + - @`); valida permiso + existencia.
+- **Historial por registro** `/uso-modulos/[id]`: valores actuales + **línea de tiempo de cambios**
+  (manual/importación) con **valor anterior → nuevo** por campo. La auditoría del upsert ahora guarda
+  **snapshot completo** (cantidad/porcentaje/usuarios/observación/fuente) para reconstrucción clara.
+  Aislamiento: un asesor no accede a registros de colegios ajenos por URL (404).
+- **Configuración** `/configuracion/uso-modulos` (permiso `uso_modulos.configurar`): umbrales (bajo uso,
+  adopción, variación incremento/reducción) y límites (tamaño/filas) con **validación de rango**,
+  **auditoría anterior/nuevo** y toast. No altera periodos ya registrados.
+- **Exportación de registros** `/uso-modulos/export` (CSV anti‑fórmula) respetando filtros y alcance.
+- **Alertas de uso** (generador): `USO_BAJO` y `USO_REDUCCION` sobre el **último periodo** por
+  colegio+módulo, con `dedupeKey` estable, severidad, enlace al registro y **auto‑resolución** al superar
+  el umbral. Migración aditiva del enum (`20260623200000_alertas_uso`) + 2 reglas (21 totales).
+- Navegación: en `/uso-modulos`, accesos a Importaciones / Configuración / Exportar; filas enlazan al
+  historial.
+- Pruebas: alerta de bajo uso (dedupe + resolución) + las del núcleo. `lint` 0 · `typecheck` ok ·
+  `test` **215** · `test:integration` **150** · `build` ok · seed **65 permisos / 21 reglas**.
+
+### Pendiente de M20 (refinamientos, no bloqueantes)
+- Sección **Uso de módulos** en la **Ficha 360** (#5) con gráfico de tendencia y selector de periodo;
+  integración a **reportes mensuales / dashboard** (#6) y **gráficos** dedicados (#7); alertas
+  **uso-sin-datos** y **módulo-caída** (#8, requieren definir el «periodo esperado»); exportación **PDF/
+  Excel** de reportes (CSV ya disponible). El **núcleo + administración** (importaciones, config,
+  historial, exportación CSV, alertas de bajo uso/reducción) está completo y validado.
+
+### Siguiente: bloques finales de Metas (#14) — no iniciados por capacidad de contexto
+reporte diario/semanal/mensual por asesor; comparativo de jefatura; exportaciones de Metas; dashboard
+ejecutivo; snapshots + cierre automático; cierre manual idempotente; notificaciones; QA.
+
+---
+
+## M20 — Uso periódico de módulos (backbone + import + métricas) (2026-06-23) ✅ (núcleo)
+
+Fuente **real** de uso por colegio y periodo (sin telemetría inventada, sin derivar del diagnóstico).
+
+### Migración aditiva `20260623190000_uso_modulo_periodo` (dev + test)
+- `UsoModuloPeriodo` (refs escalares colegio/módulo + **snapshot** code/nombre; anio/mes + periodoInicio/Fin;
+  cantidadUso, porcentajeUso?, usuariosActivos?, totalUsuarios?, fuente, observacion?, importacionId?,
+  creadoPor/actualizadoPor, soft delete). **Identidad única parcial** `colegio+módulo+anio+mes`
+  (`UsoModuloPeriodo_identidad`). Colegio se resuelve por **código** estable; módulo por **code** oficial.
+- `ImportacionUsoModulo` (lote: archivo, tipo, modo, periodo, filas/creados/actualizados/omitidos, estado)
+  + `ImportacionUsoError` (fila/columna/valor/código/mensaje) + `ConfiguracionUsoModulo` (umbrales).
+- Enums `FuenteUsoModulo` (MANUAL/EXCEL/CSV/INTEGRACION), `ModoImportacionUso`, `EstadoImportacionUso`.
+
+### Servicio (validado)
+- **Registro/actualización individual idempotente**: upsert por identidad, **audita valor anterior/nuevo**;
+  reintento ante carrera (P2002).
+- **Importación Excel/CSV** segura (no ejecuta fórmulas/macros; valida MIME/extensión, tamaño y filas):
+  **parse → validación por fila → vista previa (NO escribe) → importar**. Vista previa: válidas/inválidas,
+  nuevos/actualizar, **duplicados dentro del archivo**, colegios/módulos inexistentes, errores por fila.
+  **Modo PARCIAL** (aplica válidas, reporta errores) y **TODO_O_NADA** (transaccional; una inválida aborta
+  todo). Reprocesar el mismo archivo **no duplica** (actualiza). Concurrencia protegida por el índice único.
+- **Plantilla** descargable (`/uso-modulos/plantilla`): hojas Datos + Instrucciones + catálogo de Módulos.
+
+### Métricas mensuales activadas (fuente real; `SIN_DATOS` si no hay registros del periodo)
+`MODULOS_MAS_USADOS` (operaciones totales), `MODULOS_MENOR_ADOPCION`, `INCREMENTO_USO_MODULOS`,
+`REDUCCION_USO_MODULOS`, `CUENTAS_BAJO_USO` (+ `USO_MODULOS` ahora real). Comparan vs. mes anterior con
+**umbrales configurables**; «sin periodo comparable» no cuenta como incremento. Ámbito por asesor.
+
+### Permisos (seed 65) y páginas
+`uso_modulos.ver/registrar/importar/configurar/ver_global`. Páginas: `/uso-modulos` (filtros server-side +
+tendencia vs. mes anterior + paginación), `/uso-modulos/nuevo` (registro), `/uso-modulos/importar`
+(asistente archivo→vista previa→importar). En navegación (Análisis).
+
+### Pruebas y validación
+M20 (7): idempotencia, usuarios>total, vista previa no modifica + códigos inexistentes, importación
+parcial + reproceso idempotente, todo-o-nada aborta, duplicado en archivo, métricas reales/SIN_DATOS.
+`lint` 0 · `typecheck` ok · `test` **215** · `test:integration` **149** · `build` ok · seed **65 permisos**.
+
+### Pendiente de M20 (refinamientos, no bloqueantes)
+- `/uso-modulos/importaciones` + `[id]` (historial de lotes con descarga de errores); **config UI**
+  `/configuracion/uso-modulos` (modelo + seed listos, falta la pantalla); sección **Uso de módulos** en
+  Ficha 360 (#17); integración a **reportes/dashboard** (#16); **alertas** de uso (#18); **exportaciones**
+  (#21) y **gráficos** (#20). El núcleo (fuente real, idempotencia, métricas) está completo y validado.
+
+### Siguiente: bloques finales de Metas (#25) — no iniciados por capacidad de contexto
+reporte diario/semanal/mensual por asesor; comparativo de jefatura; exportaciones PDF/Excel/CSV;
+integración al dashboard ejecutivo; cierre automático + manual idempotente de periodos; notificaciones; QA.
+
+---
+
+## M19 — CIERRE DEFINITIVO: integraciones, alertas y filtros (2026-06-23) ✅
+
+Cierra las 4 integraciones pendientes (sin tocar el núcleo transaccional validado).
+
+- **#4 Filtros server-side + paginación** en `/consultas`, `/incidencias`, `/bloqueos`: búsqueda
+  (código/asunto/descripción/colegio/solicitante), colegio, módulo, prioridad, estado, canal, fecha
+  desde/hasta, próxima acción vencida, convertida, con/sin ticket, reportado/no, vencido, relaciones
+  (consulta/incidencia/ticket). Todo en servidor (`where` + `count` + `skip/take`), filtros en URL,
+  «Limpiar», aislamiento del asesor preservado. Tablas/tarjetas responsive + enlaces a fichas. Tests.
+- **#1 Acciones rápidas + precarga**: desde la **ficha del colegio** y desde la **inducción**
+  (`/recuperacion/[id]`) → enlaces a `/{consultas|incidencias|bloqueos}?colegioId=&planInduccionId=`
+  que **precargan** colegio e inducción en el formulario; el asesor no vuelve a buscar. El servidor
+  **revalida** que la inducción pertenece al colegio (`assertInduccionDeColegio`) y el colegio al
+  alcance del asesor. Tests (rechazo de inducción de otro colegio).
+- **#2 Ficha 360 del colegio**: sección Soporte con **contadores** (consultas nuevas/req. info,
+  incidencias abiertas, bloqueos activos/vencidos/sin reportar, tickets derivados, resueltos) +
+  **recientes** (5 por entidad, sin consulta gigante) + acciones rápidas; autorizada y aislada.
+- **#3 Generador de alertas (notificaciones internas reales)**: 7 condiciones nuevas con regla activa
+  (`CONSULTA_REQUIERE_INFO`, `INCIDENCIA_DERIVADA`, `BLOQUEO_CRITICO`, `BLOQUEO_PROXIMO_VENCER`,
+  `BLOQUEO_VENCIDO`, `BLOQUEO_SIN_REPORTAR`, `PROXIMA_ACCION_VENCIDA`), con **dedupeKey estable**,
+  severidad, colegio, enlace directo a la ficha y **auto-resolución** cuando la condición desaparece
+  (conserva historial). Migración aditiva del enum (`20260623180000_alertas_soporte`) + 7 reglas en el
+  seed (19 reglas totales). Tests (no duplica entre ejecuciones; resuelve al reportar/cambiar estado).
+- **#6 Mi jornada**: además de contadores, **lista priorizada** (crítico vencido → crítico por vencer
+  → vencido → sin reportar → requiere info → seguimiento) con colegio/tipo/estado/vencimiento/siguiente
+  acción/enlace, solo del alcance del asesor.
+- **#7 Timeline de inducción**: ya incorpora consulta/incidencia/bloqueo (con enlace; sin alterar avance).
+- **#13**: métrica única oficial `BLOQUEOS_REPORTADOS` (sin duplicados).
+- Validación: `lint` 0 · `typecheck` ok · `test` **215** · `test:integration` **142** · `build` ok ·
+  seed **60 permisos / 19 reglas**.
+
+**M19 cerrado**: núcleo + fichas + timelines + acciones rápidas + ficha 360 + Mi jornada + filtros +
+alertas + permisos + métricas + pruebas + documentación. ✔
+
+### Notas / pendientes menores (no bloqueantes)
+- Notificación informativa «ticket generado» no se modela como condición recurrente (un ticket es un
+  hecho permanente; quedaría activa indefinidamente) — se omite a propósito; la trazabilidad
+  incidencia→ticket ya consta en la ficha/timeline. **QA MCP Browser**: sin credenciales de prueba.
+
+### Siguiente bloque: **M20** (no iniciado por capacidad de contexto)
+`UsoModuloPeriodo` + registro individual + carga Excel/CSV + plantilla descargable + vista previa +
+validación por fila + importación parcial / todo-o-nada + actualización idempotente + historial +
+auditoría + métricas mensuales de uso/adopción. (Reutilizar el patrón de importación masiva de colegios.)
+
+---
+
+## M19 — Fichas, timeline e integraciones (2026-06-23) ✅
+
+Capa visual/operativa sobre el núcleo M19 (sin tocar modelos/flujo/permisos validados).
+
+- **Fichas individuales** `/consultas/[id]`, `/incidencias/[id]`, `/bloqueos/[id]`: información agrupada
+  por secciones, enlaces a registros relacionados (consulta↔incidencia↔ticket, inducción), **acciones
+  contextuales por estado** (resolver con solución obligatoria; convertir solo si no convertida; generar
+  ticket con **vista previa de datos heredados** y solo si hay descartes y no existe ticket; reportar a
+  jefatura; resolver bloqueo). **Aislamiento por URL** server-side: un asesor que abre una ficha ajena
+  recibe 404 (misma comprobación `findColegioAccesible` ya probada).
+- **Timeline unificado reutilizable** (`SoporteTimeline`): construido desde la **auditoría real**
+  (`AuditLog`) — creación, cambios de estado, conversión, ticket generado, reporte a jefatura,
+  resolución. Orden cronológico; no mezcla registros.
+- **Integración con inducciones (#8)**: `getTimelineInduccion` ahora incorpora consultas/incidencias/
+  bloqueos con `planInduccionId` (solo lectura, con **enlace** a su ficha); **no** altera avance/tareas/
+  estado/reporte. Aislado por inducción (probado).
+- **Mi jornada (#6)**: sección **Soporte** con contadores (consultas nuevas, incidencias abiertas,
+  bloqueos activos / sin reportar / vencidos), solo del alcance del asesor, con enlaces.
+- **Listados**: cada fila enlaza a su ficha individual.
+- **#13 código de métrica**: existe **una sola** métrica oficial `BLOQUEOS_REPORTADOS` (no hay
+  `BLOQUEOS_REPORTADOS_JEFE` ni duplicados; sin snapshots/seeds que rompan).
+- Pruebas: integración soporte (7) + **timeline de inducción integra soporte y aísla** (nuevo) + las de
+  flujo/aislamiento. `lint` 0 · `typecheck` ok · `test` **215** · `test:integration` **137** · `build` ok.
+
+### Pendiente de M19 (refinamientos no bloqueantes)
+- **Ficha 360 del colegio (#7)** con pestañas consultas/incidencias/bloqueos/tickets + contadores
+  paginados; **acciones rápidas precargadas desde colegio/inducción (#5)**; **filtros server-side
+  ampliados en los listados (#10)** (hoy: estado básico + alcance); **notificaciones adicionales (#9)**
+  en el generador de alertas (crítico/próximo a vencer/vencido/sin reportar — hoy solo la de
+  «reportado» en la acción). **QA MCP**: sin credenciales de prueba → pasos manuales.
+
+---
+
+## M19 — Consultas, incidencias y bloqueos (2026-06-23) ✅ (backbone + UI básica)
+
+Flujo **Consulta → Incidencia → Ticket** + gestión de bloqueos y activación de métricas.
+
+### Migraciones (aditivas, dev + `sistema_colegios_test`)
+- `20260623160000_consultas_incidencias_bloqueos`: tablas `Consulta`, `Incidencia`, `Bloqueo`
+  (refs escalares a colegio/asesor/módulo/inducción/prioridad para no tocar relaciones validadas;
+  `numero` autoincrement = código estable CONS/INC/BLQ). `Ticket.incidenciaId` + **únicos parciales**
+  `Incidencia_consulta_unica` y `Ticket_incidencia_unico` (idempotencia de las conversiones).
+- `20260623170000_alerta_bloqueo_reportado`: valor de enum `TipoAlerta.BLOQUEO_REPORTADO` (notificación).
+
+### Modelos y flujo
+- **Consulta** (NUEVA/EN_REVISION/REQUIERE_INFORMACION/RESUELTA/CONVERTIDA_INCIDENCIA/CANCELADA): no se
+  resuelve sin **solución o resultado**.
+- **Incidencia** (NUEVA/EN_ANALISIS/REQUIERE_INFORMACION/DERIVADA/TICKET_GENERADO/RESUELTA/CANCELADA):
+  exige **descartes** antes de generar ticket.
+- **Conversión Consulta→Incidencia**: transaccional e **idempotente** (único parcial por `consultaId`;
+  conserva la consulta, la marca CONVERTIDA_INCIDENCIA y vincula ambas). La carrera no duplica.
+- **Incidencia→Ticket**: reutiliza el builder de tickets (`generarTicketDesdeIncidenciaEnTx`, categoría
+  `SOPORTE`), **idempotente** (único parcial por `incidenciaId`); el ticket guarda `incidenciaId` y hereda
+  colegio/descripción/pasos/esperado/actual/descartes/prioridad.
+- **Bloqueo** (ABIERTO/EN_SEGUIMIENTO/REPORTADO/RESUELTO/CANCELADO): crear ≠ reportado. **Reportar a
+  jefatura** exige **destinatario con permiso `bloqueos.gestionar`** (no se hardcodea el nombre del rol),
+  fecha + actor + auditoría, y genera una **notificación interna real** (Alerta + AlertaDestinatario,
+  `dedupeKey` único → sin duplicar).
+- Todo con **aislamiento por asesor** (colegio accesible) + auditoría transaccional.
+
+### Métricas activadas (fuente real, sin contadores manuales)
+`CONSULTAS_REGISTRADAS`, `INCIDENCIAS_REGISTRADAS`, `BLOQUEOS_REGISTRADOS`, `BLOQUEOS_REPORTADOS` (%
+reportados/requeridos), `REPORTE_CUENTAS_BLOQUEOS` (colegios distintos con bloqueo activo — sin doble
+conteo). Atribución por `asesorUserId` + `createdAt` en el periodo.
+
+### Permisos (seed idempotente: 60 permisos)
+`consultas.ver/crear/gestionar`, `incidencias.ver/crear/gestionar`, `bloqueos.ver/crear/gestionar/reportar`.
+ASESOR: operativos (sus colegios) + reportar. COMERCIAL: lectura. JEFE_* (ALL): todo, incluido
+`bloqueos.gestionar` (destinatarios válidos).
+
+### Páginas / UI
+`/consultas` (alta rápida + lista + convertir), `/incidencias` (lista + generar ticket),
+`/bloqueos` (alta + lista + reportar a jefatura; vencidos en rojo). Grupo «Soporte» en navegación.
+
+### Pruebas y validación
+Integración M19 (7): alta + rechazo de colegio ajeno; no-resolver-sin-solución; conversión única +
+concurrencia; descartes obligatorios + ticket único que hereda + trazabilidad; bloqueo no reportado al
+crear; reporte exige destinatario autorizado + notificación; métricas sin doble conteo.
+`lint` 0 · `typecheck` ok · `test` **215** · `test:integration` **136** · `build` ok · seed **60 permisos**.
+
+### Pendiente (refinamientos, no bloqueantes)
+- Fichas individuales + **timeline** por consulta/incidencia/bloqueo; integración en **Mi jornada**
+  (#16) y **Ficha 360 del colegio** (#15); acciones rápidas desde colegio/inducción; notificaciones
+  adicionales (#18: crítico/próximo a vencer/vencido — vía generador de alertas); precarga de
+  incidencia/bloqueo desde el contexto de origen en la UI.
+- **QA MCP Browser**: sin credenciales de prueba (no se fijan contraseñas) → no ejecutable; pasos
+  manuales documentados.
+
+---
+
+## Recuperación — tarjetas de reporte, precarga y timeline (2026-06-23) ✅
+
+Cierra la experiencia de la inducción (tarjetas de reporte por reunión + precarga + timeline)
+reutilizando M17/M21/M22 (sin cambios de modelo, fórmulas ni permisos).
+
+- **Estado de reporte** (`reporte-estado.ts`, puro + tests): `PENDIENTE`/`INCOMPLETO`/`COMPLETO` con la
+  lista exacta de **campos faltantes** (responsable, Helpdesk, captura o grabación, acuerdos, próxima
+  acción, próxima fecha). Reutiliza las MISMAS reglas de evidencia mínima del servidor.
+- **Tarjetas de reporte por inducción** (`ReportesReunionCards` + repo `getTarjetasReporte`): tras una
+  reunión REALIZADA, **una tarjeta por inducción trabajada** (nunca un reporte mezclado), con estado,
+  fecha, faltantes y acción contextual (Completar/Continuar/Ver). Cada tarjeta abre el reporte de ESA
+  inducción precargado: `?induccion=&reunion=`.
+- **Precarga desde la reunión** (`precargaReporte`): al abrir desde una reunión, prefilla acuerdos
+  (resultado), próxima fecha y observaciones; si ya hay reporte para esa reunión, continúa el existente.
+  La reunión debe estar **vinculada a la inducción** (sin filtrar datos ajenos). El reporte conserva
+  `reunionId` + `planInduccionId`; **no** sobrescribe históricos ni se guarda automáticamente.
+- **Timeline unificado** (`getTimelineInduccion` + `InduccionTimeline`): línea de tiempo cronológica
+  (desc) de **una sola inducción** con llamadas/resultados, reuniones, confirmaciones, reprogramaciones,
+  cancelaciones, realizaciones y reportes; icono+tipo+fecha+usuario+estado+resumen. **Aislada** por
+  vínculo (no mezcla inducciones ni colegios). Integrado en `/recuperacion/[id]`.
+- **Detalle reorganizado**: stepper Llamada→Reunión→Reporte→Completada + siguiente acción → tareas →
+  coordinación → **reportes de inducciones trabajadas** → nuevo seguimiento/completar reporte →
+  reporte actual e historial → **historial (timeline)**. La selección de inducción conserva scroll/URL.
+- **`/recuperacion`** (matriz) ya aportaba KPIs, badges por celda enlazando a `?induccion=`, próxima
+  acción/fecha, nivel, tarjetas en móvil y filtros server-side (asesor/colegio/estado/avance/inducción/
+  próxima/atrasados, con aislamiento del asesor).
+- Pruebas: `reporte-estado` (4 unit) + `flujo-induccion` (11 unit) + integración de **timeline**
+  (aislamiento + orden cronológico) y de **flujo** (siguiente acción desde datos reales).
+- Validación: `lint` 0 · `typecheck` ok · `test` **215** · `test:integration` **129** · `build` ok.
+
+### QA con MCP Browser (no ejecutable — imposibilidad técnica documentada)
+El servidor Playwright MCP está disponible, pero **no hay credenciales de usuario de prueba** y no se
+deben fijar contraseñas en el repo/seed. Por tanto la QA visual automatizada no se ejecuta aquí; quedan
+los **pasos manuales** (login asesor→Mi jornada; agenda; llamada→reunión; confirmar/reprogramar/realizar;
+tarjetas de reporte + precarga; timeline; cambiar inducción sin perder scroll; jefe→dashboard; móvil).
+Entorno preparado para correrla cuando se configure un usuario local (`create:admin` con contraseña por
+variable de entorno).
+
+### Pendiente (refinamientos no bloqueantes)
+- Matriz `/recuperacion`: desglose por colegio de completadas/en proceso/pendientes/vencidas + próxima
+  **llamada** vs **reunión** por separado + conteo de **reportes pendientes** + filtro «con reportes
+  pendientes»/«nivel». La base (matriz + filtros + badges) ya existe.
+
+---
+
+## Metas — UI del flujo: agenda, stepper y siguiente acción (2026-06-23) ✅
+
+Capa visual sobre el flujo M21/M22 (sin tocar modelos). Hace explícita la experiencia
+Llamada→Reunión→Reporte→Completada.
+
+- **Motor puro `flujo-induccion.ts`** (+ 11 pruebas unit): a partir del estado real (llamadas,
+  reunión, reporte, avance) deriva la **etapa** y la **única siguiente acción lógica**
+  (`LLAMAR`/`VOLVER_A_LLAMAR`/`AGENDAR_REUNION`/`CONFIRMAR_O_REPROGRAMAR`/`REGISTRAR_REALIZACION`/
+  `COMPLETAR_REPORTE`/`CONTINUAR_TAREAS`/`NINGUNA`) + marca **vencida**. No cierra planes ni completa
+  tareas automáticamente.
+- **Repo `flujo-induccion-repository`** (en lote, sin N+1; + integración): calcula el flujo por
+  inducción desde `ReunionInduccion`/reuniones/reportes/avance. Aislado por vínculo (no mezcla colegios).
+- **Agenda `/agenda`** (servicio + página): vistas **Hoy/Semana/Próximas/Pendientes**, filtros
+  server-side (colegio/tipo/estado), llamadas y reuniones diferenciadas con badge de estado e icono,
+  vencidas en rojo; tarjetas (móvil) sin tablas horizontales; aislada por asesor. En navegación.
+- **`/recuperacion/[id]`**: en la ficha de la inducción, **stepper Llamada→Reunión→Reporte→Completada**
+  (etapas cubiertas con check) + **«Siguiente acción»** resaltada (vencida en rojo), encima de los
+  formularios de coordinación/seguimiento/tareas ya existentes. La selección de inducción conserva
+  scroll/URL (`InduccionStepper`).
+- `ReunionEstadoBadge` (5 estados + vencida) reutilizable.
+- Validación: `lint` 0 · `typecheck` ok · `test` **211** · `test:integration` **127** · `build` ok.
+
+### Pendiente de esta capa (no bloqueante; antes/junto a M19)
+- Rediseño completo de **`/recuperacion`** (matriz/tarjetas por colegio con próxima llamada/reunión y
+  alerta principal); **tarjetas de reporte por inducción tras «realizar»** con **precarga desde la
+  reunión**; **timeline unificado** por inducción (llamadas/reuniones/reprogramaciones/reportes/
+  acuerdos); secciones visuales del reporte.
+- **QA con MCP Browser**: el servidor Playwright MCP está disponible, pero **no hay credenciales de
+  usuario de prueba** (el seed no crea usuarios; `create:admin` requiere una contraseña que no debe
+  fijarse en el repo) → QA visual automatizada **no ejecutable** aquí; quedan los pasos manuales
+  documentados. (Imposibilidad técnica: falta de credenciales, según lo previsto.)
+
+---
+
+## Metas — Interfaz operativa del flujo (llamada→reunión→reporte) (2026-06-23) ✅
+
+Hace **usable desde la aplicación** el flujo construido en M21, sin volver a tocar el modelo validado
+(salvo una traza aditiva).
+
+- **Migración M22** `20260623140000_reporte_induccion_reunion` (aditiva): `ReporteInduccion.reunionId`
+  (+ índice) → **trazabilidad llamada→reunión→reporte** por relación, no por inferencia de fechas. El
+  schema/servicio/repo del reporte lo aceptan y persisten.
+- **Server Actions**: `registrarLlamadaAction` (llamada con 1..n inducciones; devuelve si corresponde
+  agendar) y `agendarReunionDesdeLlamadaAction` (hereda colegio/plan/inducciones/llamada de origen).
+- **Wizard llamada→reunión** (`LlamadaInduccionForm`): paso 1 registra la llamada (multi‑selección de
+  inducciones del MISMO plan, resultado, resumen, próxima fecha); si el resultado es `REUNION_AGENDADA`
+  muestra el paso 2 para agendar la reunión sin reescribir datos. Toasts de éxito/error. Integrado en
+  `/recuperacion/[id]` (ficha de la inducción, con la inducción preseleccionada).
+- **Mi jornada** (`/mi-jornada`): home operativo del asesor con **solo su alcance** (atribución por
+  `responsableUserId`): reuniones de hoy, pendientes de confirmar, vencidas, llamadas para reintentar,
+  **reuniones realizadas sin reporte** (por `reunionId`), y **resumen de metas** diario/semanal en vivo.
+  Servicio parametrizado por cliente (testeable).
+- **Dashboard ejecutivo protegido**: `/dashboard` exige `dashboard.ejecutivo.ver`; quien no lo tenga
+  (asesor) es **redirigido a `/mi-jornada` antes de ejecutar consultas globales**. La navegación muestra
+  «Dashboard» a jefatura y «Mi jornada» al resto.
+- **Transiciones de reunión** (de M17) ya con UI en `ReunionGestion`: confirmar, reprogramar (motivo +
+  historial), realizar y cancelar (motivo), según el estado.
+- Pruebas: integración de Mi jornada (aislamiento por asesor; realizada con reporte no figura como
+  pendiente — traza por `reunionId`) + las del flujo M21 (sin doble conteo). Las metas
+  `LLAMADAS_*`, `CUENTAS_CONTACTADAS`, `REUNIONES_*`, `CUENTAS_ASESORADAS` se alimentan de estos
+  registros reales (sin campos manuales).
+- Validación: `lint` 0 · `typecheck` ok · `test` **200** · `test:integration` **125** · `build` ok.
+
+### QA manual (MCP Browser requiere app + usuario de pruebas; pasos a ejecutar con `npm run dev`)
+1. Jefe (con `dashboard.ejecutivo.ver`) → `/dashboard` carga indicadores. 2. Asesor → `/dashboard`
+redirige a `/mi-jornada`; no ve datos globales. 3. En `/recuperacion/[id]`, ficha de inducción →
+«Registrar llamada» con resultado `REUNION_AGENDADA` → aparece «Agendar reunión» → crear. 4. En la
+reunión: confirmar / reprogramar (con motivo) / registrar realizada / cancelar (con motivo). 5.
+Completar reporte de la inducción. 6. Cambiar de inducción en el stepper conserva el scroll (URL
+`?induccion=`). 7. Móvil: tarjetas, sin tablas horizontales.
+
+### Pendiente (UI restante, antes/junto a M19 según indиques)
+- `/agenda` (hoy/semana/próximas con calendario y acciones contextuales), rediseño completo de
+  `/recuperacion` (matriz) y de `/recuperacion/[id]` con stepper **Llamada→Reunión→Reporte→Completada**
+  y «solo la siguiente acción lógica», **tarjetas de reporte por inducción tras realizar** (con
+  precarga desde la reunión) y **timeline unificado** de la inducción.
+
+---
+
+## Metas — Flujo de reuniones M17 + llamadas de inducción (2026-06-23) ✅
+
+Completa el flujo **inducción → llamada → reunión (agendada/confirmada/realizada)** como **fuente real**
+de las metas de llamadas, reuniones, colegios contactados y asesorados. Reutiliza `Reunion` (no se
+duplica un modelo `Llamada`).
+
+- **Migración M21** `20260623120000_reunion_induccion_llamadas` (aditiva, compatible): enum
+  `ResultadoLlamada`, tabla **`ReunionInduccion`** (relación normalizada reunión↔inducción, única, sin
+  CSV/JSON), y campos en `Reunion`: `esLlamada`, `llamadaResultado`, `planId`, `contactoId`,
+  `origenLlamadaId` (trazabilidad llamada→reunión). M17 ya aportó estados + `ReunionReprogramacion`.
+- **Máquina de estados** (`estados-reunion.ts`, pura + test): PROGRAMADA→CONFIRMADA/CANCELADA/REALIZADA;
+  CONFIRMADA→REALIZADA/CANCELADA; reprogramar deja PROGRAMADA con nueva fecha y guarda historial;
+  CANCELADA/REALIZADA terminales (una cancelada no se realiza; una realizada no vuelve a programada).
+- **Servicios** (transaccionales, con aislamiento por asesor): `confirmarReunion`, `reprogramarReunion`
+  (motivo obligatorio + `ReunionReprogramacion` con fecha anterior/nueva), `cancelarReunion` (motivo),
+  `realizarReunion`, **`registrarLlamada`** (llamada con 1..n inducciones del mismo colegio/plan;
+  rechaza inducciones ajenas) y **`agendarReunionDesdeLlamada`** (hereda colegio/plan/inducciones +
+  `origenLlamadaId`). Server Actions + UI de transiciones en `ReunionGestion` (confirmar/reprogramar/
+  realizar/cancelar con motivo, según el estado).
+- **Resolvers de metas conectados a la fuente real** (sin doble conteo):
+  `LLAMADAS_REGISTRADAS` (esLlamada), `LLAMADAS_EFECTIVAS` (excluye SIN_RESPUESTA/CONTACTO_INCORRECTO/
+  canceladas), `CUENTAS_CONTACTADAS` (colegios distintos con llamada efectiva), `REUNIONES_AGENDADAS/
+  CONFIRMADAS/REALIZADAS` (reuniones, esLlamada=false), `REUNIONES_REPROGRAMADAS` (historial),
+  `CUENTAS_ASESORADAS` (reunión realizada con resultado). **Una llamada/reunión con 3 inducciones cuenta
+  1**, no 3.
+- Permiso `dashboard.ejecutivo.ver` (seed; jefatura). 50 permisos.
+- Pruebas: `estados-reunion` (transiciones) + integración del flujo (llamada con 3 inducciones = 1;
+  rechazo de inducción ajena; reunión hereda inducciones; confirmar→realizar; transición inválida;
+  reprogramar conserva fecha anterior; cancelada no se realiza; SIN_RESPUESTA no es efectiva) +
+  metas actualizadas (contactada=llamada efectiva, asesorada=reunión realizada).
+- Validación: `lint` 0 · `typecheck` ok · `test` **200** · `test:integration` **123** · `build` ok.
+
+### Pendiente de este flujo (UI) y siguientes bloques
+- **UI de registro de llamada** ("Llamar para agendar inducción" con multi-selección de inducciones) y
+  **agendar reunión desde la llamada**: los **servicios** (`registrarLlamada`/`agendarReunionDesdeLlamada`)
+  están listos y probados; falta la pantalla/acciones que los invocan.
+- **Reporte por inducción tras realizar** (mostrar inducciones trabajadas + precarga), **rediseño de
+  `/recuperacion/[id]`** (stepper Llamada→Reunión→Reporte→Completada), **"Mi jornada"** del asesor y el
+  **split del dashboard ejecutivo**. Después: **M19** (consultas/incidencias/bloqueos).
+
+---
+
+## Metas — Bloque M18: Entregables (2026-06-22) ✅
+
+Módulo operativo de **entregables** (videos, manuales, guías, reportes, otros) como fuente real;
+activa los resolvers que estaban en `SIN_DATOS`.
+
+- **Migración M18** `20260622210000_entregables` (aditiva): enums `EntregableTipo`/`EntregableEstado`,
+  modelos `Entregable` (autor, tipo, título, descripción, módulo/colegio opcionales, url/evidencia,
+  estado, soft delete) y `EntregableRevision` (historial de actualizaciones reales). Índice único
+  parcial sobre `url` (no eliminados) → **no se registra dos veces el mismo enlace/archivo**.
+- Capa: `entregable-repository`, `entregable-service` (CRUD con permiso, aislamiento por asesor —solo
+  los propios—, prevención de duplicados, **revisión solo si hubo cambio real** de campos
+  significativos, auditoría), `schema` Zod, Server Actions, página **`/entregables`** (identidad
+  DATACOLE: tarjetas, badges, estados vacíos, feedback) + entrada en navegación (grupo Operación).
+- **Permisos** `entregables.ver` / `entregables.gestionar` (seed; ASESOR los recibe). 49 permisos.
+- **Resolvers activados** (dejan de mostrar `SIN_DATOS`): **`VIDEOS_ENTREGADOS`** y
+  **`MANUALES_ENTREGADOS`** → cuentan entregables del tipo **creados o actualizados** (revisión real
+  auditada) en el periodo, atribuidos al **autor**; sin doble conteo aunque tengan varias revisiones.
+- Pruebas: integración (conteo por periodo y autor, revisión dentro del periodo, sin doble conteo,
+  duplicado de enlace, conteo global) + gate de permisos. `truncateAll` incluye las nuevas tablas.
+- Validación: `lint` 0 · `typecheck` ok · `test` **194** · `test:integration` **117** · `build` ok ·
+  seed ok.
+
+### Pendiente de los bloques solicitados (siguen en orden, sin re-aprobación)
+- **M19** consultas/incidencias/bloqueos (+ resolvers `CONSULTAS_REGISTRADAS`,
+  `INCIDENCIAS_REGISTRADAS`, `BLOQUEOS_REGISTRADOS`, `BLOQUEOS_REPORTADOS`, cuentas con bloqueos).
+- **M20** `UsoModuloPeriodo` (registro/import Excel-CSV) + métricas mensuales de uso/adopción.
+- Flujos de servicio/UI para `CONFIRMADA`/`REPROGRAMADA` (M17), llamadas de inducción + reunión desde
+  llamada + reunión multi-inducción + reporte por inducción, rediseño de recuperación, "Mi jornada"
+  del asesor, dashboard ejecutivo, reportes por asesor/comparativo, exportaciones y cierre automático.
+
+---
+
+## Módulo de Metas y Reportes de cumplimiento (2026-06-22) — Núcleo
+
+Implementado el **núcleo del módulo de metas** end-to-end y validado. Reglas de negocio aprobadas por
+jefatura quedan como definitivas (abajo). Sin migraciones destructivas; aditivas aplicadas a dev y
+`sistema_colegios_test`.
+
+### Migraciones aditivas
+- **M16** `20260622190000_metas_core`: `Meta` + `MetaPeriodoSnapshot` + enums (`MetaPeriodicidad`,
+  `MetaTipoMedicion`, `MetaAlcance`, `EstadoMeta`).
+- **M17** `20260622200000_reunion_estados`: `EstadoReunion` añade `CONFIRMADA` y `REPROGRAMADA` (valores
+  aditivos), columnas de confirmación en `Reunion` y tabla `ReunionReprogramacion` (trazabilidad
+  fecha anterior/nueva, motivo, usuario). No reescribe estados ni datos.
+
+### Motor (puro y testeado)
+- `periodo.ts`: periodos en **America/Lima** (UTC−5), semana **lunes 00:00 → domingo 23:59:59**, día y
+  mes. `calculo.ts`: cumplimiento (sin tope, puede mostrar 120%), diferencia y estado
+  (`CUMPLIDA/EN_PROGRESO/EN_RIESGO/NO_CUMPLIDA/SIN_DATOS/NO_APLICA`); rango con excedente informativo.
+- `metrica-registry.ts`: **registro CERRADO** de métricas → resolvers que leen registros operativos
+  REALES (reuniones por estado, llamadas por modalidad, cuentas contactadas/asesoradas con
+  `COUNT(DISTINCT colegio)`, compromisos=Acuerdo, cuentas críticas por último diagnóstico, sin contacto).
+  Las fuentes aún no construidas devuelven **SIN_DATOS** (sin datos ficticios ni contadores manuales).
+- **Atribución por autor** (§17): la actividad cuenta para quien la realizó (`responsableUserId`), no
+  para el asesor actualmente asignado.
+
+### Servicios / repos / UI
+- Repos: `metrica-repository`, `meta-repository` (config), `snapshot-repository` (cierre idempotente).
+- Servicios: `meta-config-service` (CRUD, valida métrica contra el registro, auditoría),
+  `meta-report-service` (reporte en vivo con aislamiento por asesor / global), `meta-cierre-service`
+  (snapshots por asesor, **idempotente**: dos cierres simultáneos → un solo snapshot).
+- Páginas: **`/metas`** (resumen KPI + filtros server-side por periodicidad/fecha/asesor + tabla con
+  estados semánticos) y **`/configuracion/metas`** (administración de metas). Identidad DATACOLE.
+- Permisos: `metas.ver`, `metas.ver_global`, `metas.configurar`, `metas.cerrar_periodo` (seed); ASESOR
+  ve lo suyo, jefes ven global/configuran/cierran, comercial ve global. Verificación en servidor.
+- Seed: **10 metas iniciales** (rol ASESOR), idempotente (no sobrescribe ajustes de la UI).
+
+### Reglas de negocio aprobadas (definitivas)
+- Llamadas: min 10, objetivo 15, 10–15 cumplida, >15 superada sin penalizar, <10 no cumplida.
+- Cuenta asesorada: 1 interacción válida COMPLETADA por semana (reunión realizada con resultado, etc.);
+  un colegio cuenta una sola vez por periodo. Zona horaria **America/Lima**; semana lunes–domingo.
+- Días laborables: lun–vie; sáb/dom `NO_APLICA` para metas diarias (calendario configurable: pendiente).
+- Alcance: metas por rol ASESOR (resolución futura: excepción individual → equipo → rol → global).
+- Cuenta sin contacto: > 7 días (ventana configurable: pendiente). Recuperada: mejora de nivel entre el
+  último y el penúltimo diagnóstico finalizado + evidencia (resolver pendiente de habilitar).
+
+### Validación
+- `lint` 0 · `typecheck` ok · `test` **192** · `test:integration` **112** · `build` ok · seed ok.
+- Pruebas: periodo (Lima/semana), cálculo (4 reuniones, rango llamadas, estados, >100%, sin datos),
+  integración (4 agendadas y canceladas no cuentan como realizadas, rango llamadas, sin doble conteo,
+  atribución por autor, SIN_DATOS en fuentes en construcción, **cierre idempotente**, snapshot
+  inmutable ante cambio de meta) y gate de permisos (4).
+
+### Pendiente (siguientes bloques aprobados, sin re-aprobación)
+- Módulos operativos para habilitar resolvers hoy en SIN_DATOS: **M18 entregables** (videos/manuales/
+  guías), **M19 consultas/incidencias/bloqueos**, **M20 `UsoModuloPeriodo`** (carga manual/Excel) →
+  métricas mensuales de uso/adopción.
+- Flujos CRM para fijar `CONFIRMADA`/`REPROGRAMADA` (esquema M17 listo; falta UI/servicio de transición).
+- Reportes semanal/mensual dedicados, **reporte por asesor** y **comparativo de jefatura** (multi-asesor),
+  **exportaciones** PDF/Excel/CSV, **integración al dashboard** y **job de cierre automático**.
+- QA visual con navegador/MCP (no ejecutable en este entorno).
 
 ---
 

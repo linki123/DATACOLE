@@ -8,14 +8,12 @@ export type AcuerdoRecord = {
   reunionId: string;
   colegioId: string;
   estado: EstadoAcuerdo;
-  requiereTicket: boolean;
 };
 
 export type AcuerdoWriteData = {
   descripcion: string;
   responsableUserId: string | null;
   fechaLimite: Date | null;
-  requiereTicket: boolean;
 };
 
 export async function getReunion(reunionId: string, db: DbClient = prisma): Promise<{ id: string; colegioId: string } | null> {
@@ -29,7 +27,7 @@ export async function findUsuarioActivo(id: string, db: DbClient = prisma): Prom
 export async function getById(id: string, db: DbClient = prisma): Promise<AcuerdoRecord | null> {
   return db.acuerdo.findFirst({
     where: { id, deletedAt: null },
-    select: { id: true, reunionId: true, colegioId: true, estado: true, requiereTicket: true },
+    select: { id: true, reunionId: true, colegioId: true, estado: true },
   });
 }
 

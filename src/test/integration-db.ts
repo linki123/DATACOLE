@@ -43,12 +43,16 @@ export async function truncateAll(): Promise<void> {
   const db = getTestPrisma();
   await db.$executeRawUnsafe(
     'TRUNCATE TABLE ' +
+      '"ActividadInduccion","ActividadAsignacion","ActividadPendiente","ConfiguracionCumplimiento",' +
+      '"DiagnosticoEvolucionLog","DiagnosticoVigenteDetalle","DiagnosticoVigente","CriterioEvolucionRegla","CriterioInduccionVinculo",' +
+      '"ImportacionUsoError","ImportacionUsoModulo","UsoModuloPeriodo","ConfiguracionUsoModulo",' +
+      '"EntregableRevision","Entregable",' +
+      '"MetaPeriodoSnapshot","Meta","ReunionReprogramacion",' +
       '"RateLimit","ConfiguracionSemaforo",' +
       '"AlertaDestinatario","Alerta","ReglaAlerta","JobExecution","JobLock",' +
-      '"TicketAdjunto","TicketEvento","Ticket","SlaPolicy","Prioridad","CategoriaTicket",' +
-      '"Acuerdo","ReunionContacto","ReunionUsuario","Reunion","Contacto","TipoContacto","ModalidadReunion",' +
+      '"Acuerdo","ReunionInduccion","ReunionContacto","ReunionUsuario","Reunion","Contacto","TipoContacto","ModalidadReunion","Prioridad",' +
       '"ReporteInduccion","EvidenciaPlan","TareaPlan","PlanInduccion","PlanRecuperacion",' +
-      '"DiagnosticoDetalle","Diagnostico",' +
+      '"RevisionColegio","DiagnosticoDetalle","Diagnostico",' +
       '"TareaInduccion","Induccion","EstadoTarea",' +
       '"CriterioDiagnostico","ModuloDiagnostico","Calificacion","RangoSalud",' +
       '"AuditLog","AsignacionColegio","Colegio","EstadoColegio","AsesorProfile","User","RolePermission","Permission","Role" ' +

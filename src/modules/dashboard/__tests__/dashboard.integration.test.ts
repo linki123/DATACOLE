@@ -15,20 +15,6 @@ suite("Dashboard BI / 360 — integración (repositorio)", () => {
   async function diagFinalizado(colegioId: string, nivelCode: string, finalizadoAt: Date): Promise<string> {
     return (await prisma.diagnostico.create({ data: { colegioId, estado: "FINALIZADO", escalaSnapshot: [], valorMaximoEscala: 4, nivelCode, nivelNombre: nivelCode, porcentaje: 50, finalizadoAt } })).id;
   }
-  async function ticket(colegioId: string, data: { estado?: string; fechaLimite: Date; fechaResolucion?: Date | null; fechaLimitePrimeraRespuesta?: Date | null; fechaPrimeraRespuesta?: Date | null }) {
-    return prisma.ticket.create({
-      data: {
-        colegioId,
-        asunto: "T",
-        estado: (data.estado ?? "RESUELTO") as "RESUELTO",
-        fechaLimite: data.fechaLimite,
-        fechaResolucion: data.fechaResolucion ?? null,
-        fechaLimitePrimeraRespuesta: data.fechaLimitePrimeraRespuesta ?? null,
-        fechaPrimeraRespuesta: data.fechaPrimeraRespuesta ?? null,
-        slaSnapshot: { policyCode: "X", resolucionHoras: 24, proximoAVencerHoras: 4, primeraRespuestaHoras: 8, prioridadCode: null, categoriaCode: null, fechaBaseISO: new Date().toISOString() },
-      },
-    });
-  }
 
   beforeEach(async () => {
     await truncateAll();
@@ -54,19 +40,6 @@ suite("Dashboard BI / 360 — integración (repositorio)", () => {
     expect(soloC1).toEqual([{ etiqueta: "EXCELENTE", total: 1 }]);
   });
 
-  it("SLA agregado: cumplimiento de resolución y exclusión de cancelados", async () => {
-    const c1 = await colegio("C1");
-    const limite = new Date("2026-05-02T00:00:00Z");
-    await ticket(c1, { fechaLimite: limite, fechaResolucion: new Date("2026-05-01T00:00:00Z") }); // a tiempo
-    await ticket(c1, { fechaLimite: limite, fechaResolucion: new Date("2026-05-03T00:00:00Z") }); // tarde
-    await ticket(c1, { estado: "CANCELADO", fechaLimite: limite, fechaResolucion: new Date("2026-05-01T00:00:00Z") }); // excluido
-
-    const sla = await repo.slaAgregado(prisma, GLOBAL, null, null);
-    expect(sla.resTotal).toBe(2);
-    expect(sla.resCumplidos).toBe(1);
-    expect(sla.resAvgHoras).not.toBeNull();
-  });
-
   it("resolverColegioIds: los filtros no amplían el alcance restringido", async () => {
     const c1 = await colegio("C1");
     const c2 = await colegio("C2");
@@ -84,21 +57,17 @@ suite("Dashboard BI / 360 — integración (repositorio)", () => {
     expect(await repo.colegiosActivos(prisma, { global: false, colegioIds: [] })).toBe(0); // alcance vacío
   });
 
-  it("perfil 360: último diagnóstico, plan activo, tickets y alertas (resumen acotado)", async () => {
+  it("perfil 360: último diagnóstico, plan activo y alertas (resumen acotado)", async () => {
     const c1 = await colegio("C1");
     await diagFinalizado(c1, "REGULAR", new Date("2026-01-01T00:00:00Z"));
     await diagFinalizado(c1, "CRITICO", new Date("2026-04-01T00:00:00Z"));
     await prisma.planRecuperacion.create({ data: { colegioId: c1, diagnosticoId: (await prisma.diagnostico.findFirstOrThrow({ where: { colegioId: c1 } })).id, estado: "EN_PROGRESO", progreso: 40 } });
-    await ticket(c1, { estado: "EN_PROGRESO", fechaLimite: new Date(Date.now() - 3_600_000), fechaResolucion: null }); // vencido
 
     const ultimo = await p360.ultimoDiagnostico(c1, prisma);
     expect(ultimo?.nivelCode).toBe("CRITICO");
     expect(await p360.historialDiagnosticosCount(c1, prisma)).toBe(2);
     const plan = await p360.planActivo(c1, prisma);
     expect(plan?.estado).toBe("EN_PROGRESO");
-    const t = await p360.ticketsResumen(c1, new Date(), prisma);
-    expect(t.abiertos).toBe(1);
-    expect(t.vencidos).toBe(1);
     expect(await p360.alertasActivasCount(c1, prisma)).toBe(0);
   });
 });

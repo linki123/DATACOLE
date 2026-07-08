@@ -7,18 +7,16 @@ import type { DbClient } from "@/lib/db";
 import { recordAudit } from "@/modules/auditoria/services/audit-service";
 import { resolverRestriccionAsesor } from "@/modules/asesores/isolation";
 import {
-  findEstadoTareaById,
-  listEstadosTareaActivos,
   listInduccionesActivas,
   listInduccionesActivasConTareas,
 } from "@/modules/configuracion/repositories/recuperacion-config-repository";
 import { buildPaginatedResult, normalizePagination, toSkipTake, type PaginatedResult, type PaginationInput } from "@/lib/pagination";
-import { promedioPonderado } from "@/modules/recuperacion/progreso";
+import { porcentajeCriterios } from "@/modules/recuperacion/progreso";
 import { esEstadoVigente, puedeTransicionar, type EstadoPlan } from "@/modules/recuperacion/estados";
 import { estadoInduccion, reporteMinimoValido } from "@/modules/recuperacion/induccion-estado";
 import * as repo from "@/modules/recuperacion/repositories/plan-repository";
 import * as reporteRepo from "@/modules/recuperacion/repositories/reporte-induccion-repository";
-import type { PlanUpdateInput, TareaInput, TareaOperativaInput } from "@/modules/recuperacion/schemas/plan-schema";
+import type { PlanUpdateInput, TareaInput } from "@/modules/recuperacion/schemas/plan-schema";
 import type {
   InduccionResumen,
   MatrizColumnaInduccion,
@@ -40,16 +38,16 @@ function parseFecha(value?: string): Date | null {
   return Number.isNaN(d.getTime()) ? null : d;
 }
 
+// Progreso de UNA inducción = criterios completados / total × 100.
 async function recomputeInduccion(tx: DbClient, planInduccionId: string): Promise<void> {
-  const tareas = await repo.listTareasForProgreso(planInduccionId, tx);
-  const progreso = promedioPonderado(tareas.map((t) => ({ valor: t.avance, peso: t.peso })));
-  await repo.updateProgresoInduccion(tx, planInduccionId, progreso);
+  const { completados, total } = await repo.countCriteriosInduccion(planInduccionId, tx);
+  await repo.updateProgresoInduccion(tx, planInduccionId, porcentajeCriterios(completados, total));
 }
 
+// Progreso GENERAL del plan = TODOS los criterios completados / total × 100 (no promedio de inducciones).
 async function recomputePlan(tx: DbClient, planId: string): Promise<void> {
-  const inducciones = await repo.listInduccionesForProgreso(planId, tx);
-  const progreso = promedioPonderado(inducciones.map((i) => ({ valor: i.progreso, peso: i.peso })));
-  await repo.updateProgresoPlan(tx, planId, progreso);
+  const { completados, total } = await repo.countCriteriosPlan(planId, tx);
+  await repo.updateProgresoPlan(tx, planId, porcentajeCriterios(completados, total));
 }
 
 // ===================== Núcleos (parametrizados por cliente, sin auth) =====================
@@ -186,9 +184,6 @@ export async function crearTareaCore(
   const plan = await repo.getPlanAccesible(ind.planId, client, { restrictToAsesorProfileId: input.restrictToAsesorProfileId });
   if (!plan) throw new NotFoundError("El plan no existe.");
   if (!esEstadoVigente(plan.estado)) throw new ConflictError("El plan no admite cambios en su estado actual.");
-  if (input.data.estadoTareaId && !(await findEstadoTareaById(input.data.estadoTareaId, client))) {
-    throw new ValidationError("El estado de tarea seleccionado no existe.");
-  }
 
   const orden = await repo.nextTareaOrden(input.planInduccionId, client);
   return client.$transaction(async (tx) => {
@@ -198,12 +193,6 @@ export async function crearTareaCore(
       titulo: input.data.titulo,
       descripcion: input.data.descripcion ?? null,
       peso: input.data.peso,
-      estadoTareaId: input.data.estadoTareaId ?? null,
-      responsableUserId: input.data.responsableUserId ?? null,
-      acuerdos: input.data.acuerdos ?? null,
-      proximaAccion: input.data.proximaAccion ?? null,
-      proximaFecha: parseFecha(input.data.proximaFecha),
-      observaciones: input.data.observaciones ?? null,
     });
     await recomputeInduccion(tx, input.planInduccionId);
     await recomputePlan(tx, ind.planId);
@@ -217,21 +206,12 @@ export async function actualizarTareaCore(
   input: { tareaId: string; actorUserId: string | null; data: TareaInput } & Restrict,
 ): Promise<void> {
   const tarea = await repo.getTareaConPlan(input.tareaId, client, { restrictToAsesorProfileId: input.restrictToAsesorProfileId });
-  if (!tarea) throw new NotFoundError("La tarea no existe.");
-  if (input.data.estadoTareaId && !(await findEstadoTareaById(input.data.estadoTareaId, client))) {
-    throw new ValidationError("El estado de tarea seleccionado no existe.");
-  }
+  if (!tarea) throw new NotFoundError("El criterio no existe.");
   await client.$transaction(async (tx) => {
     await repo.updateTarea(tx, input.tareaId, {
       titulo: input.data.titulo,
       descripcion: input.data.descripcion ?? null,
       peso: input.data.peso,
-      estadoTareaId: input.data.estadoTareaId ?? null,
-      responsableUserId: input.data.responsableUserId ?? null,
-      acuerdos: input.data.acuerdos ?? null,
-      proximaAccion: input.data.proximaAccion ?? null,
-      proximaFecha: parseFecha(input.data.proximaFecha),
-      observaciones: input.data.observaciones ?? null,
     });
     await recomputeInduccion(tx, tarea.planInduccionId);
     await recomputePlan(tx, tarea.planId);
@@ -239,41 +219,34 @@ export async function actualizarTareaCore(
   }, TX_OPTS);
 }
 
-/** Actualiza SOLO los campos operativos de una tarea (no toca título/descripción/peso/orden). */
-export async function actualizarTareaOperativaCore(
+/**
+ * Marca/desmarca un criterio (checklist). El autor (editadoPorUserId) viene de la sesión;
+ * recalcula el progreso de la inducción y del plan en la misma transacción.
+ */
+export async function cambiarCompletadoCore(
   client: PrismaClient,
-  input: { tareaId: string; actorUserId: string | null; data: TareaOperativaInput } & Restrict,
+  input: { tareaId: string; completado: boolean; actorUserId: string | null } & Restrict,
 ): Promise<void> {
   const tarea = await repo.getTareaConPlan(input.tareaId, client, { restrictToAsesorProfileId: input.restrictToAsesorProfileId });
-  if (!tarea) throw new NotFoundError("La tarea no existe.");
-  if (input.data.estadoTareaId && !(await findEstadoTareaById(input.data.estadoTareaId, client))) {
-    throw new ValidationError("El estado de tarea seleccionado no existe.");
-  }
+  if (!tarea) throw new NotFoundError("El criterio no existe.");
   await client.$transaction(async (tx) => {
-    await repo.updateTareaOperativa(tx, input.tareaId, {
-      estadoTareaId: input.data.estadoTareaId ?? null,
-      responsableUserId: input.data.responsableUserId ?? null,
-      acuerdos: input.data.acuerdos ?? null,
-      proximaAccion: input.data.proximaAccion ?? null,
-      proximaFecha: parseFecha(input.data.proximaFecha),
-      observaciones: input.data.observaciones ?? null,
-    });
-    await recordAudit(tx, { actorUserId: input.actorUserId, action: "UPDATE", entity: "TareaPlan", entityId: input.tareaId, after: { operativo: true } });
+    await repo.setCompletado(tx, input.tareaId, input.completado, input.actorUserId);
+    await recomputeInduccion(tx, tarea.planInduccionId);
+    await recomputePlan(tx, tarea.planId);
+    await recordAudit(tx, { actorUserId: input.actorUserId, action: "UPDATE", entity: "TareaPlan", entityId: input.tareaId, after: { completado: input.completado } });
   }, TX_OPTS);
 }
 
-export async function cambiarAvanceCore(
+/** Edita el comentario de un criterio. No cambia `completado` ni el progreso. Autor desde la sesión. */
+export async function cambiarComentarioCore(
   client: PrismaClient,
-  input: { tareaId: string; avance: number; actorUserId: string | null } & Restrict,
+  input: { tareaId: string; comentario: string | null; actorUserId: string | null } & Restrict,
 ): Promise<void> {
-  if (input.avance < 0 || input.avance > 100) throw new ValidationError("El avance debe estar entre 0 y 100.");
   const tarea = await repo.getTareaConPlan(input.tareaId, client, { restrictToAsesorProfileId: input.restrictToAsesorProfileId });
-  if (!tarea) throw new NotFoundError("La tarea no existe.");
+  if (!tarea) throw new NotFoundError("El criterio no existe.");
   await client.$transaction(async (tx) => {
-    await repo.setAvance(tx, input.tareaId, input.avance);
-    await recomputeInduccion(tx, tarea.planInduccionId);
-    await recomputePlan(tx, tarea.planId);
-    await recordAudit(tx, { actorUserId: input.actorUserId, action: "UPDATE", entity: "TareaPlan", entityId: input.tareaId, after: { avance: input.avance } });
+    await repo.setComentario(tx, input.tareaId, input.comentario, input.actorUserId);
+    await recordAudit(tx, { actorUserId: input.actorUserId, action: "UPDATE", entity: "TareaPlan", entityId: input.tareaId, after: { comentario: true } });
   }, TX_OPTS);
 }
 
@@ -424,14 +397,14 @@ export async function getPlanDetail(id: string): Promise<PlanDetail> {
   // El responsable SIEMPRE es el asesor con asignación activa del colegio (vivo), no un campo editable.
   const responsableUserId = await repo.findResponsableAsesorDeColegio(plan.colegioId, prisma);
   plan.responsableUserId = responsableUserId;
-  const ids = [responsableUserId, ...plan.inducciones.flatMap((i) => i.tareas.map((t) => t.responsableUserId))].filter(
+  const ids = [responsableUserId, ...plan.inducciones.flatMap((i) => i.tareas.map((t) => t.editadoPorUserId))].filter(
     (x): x is string => Boolean(x),
   );
   const nombres = await repo.getUserNames(ids, prisma);
   plan.responsableNombre = responsableUserId ? (nombres.get(responsableUserId) ?? null) : null;
   for (const ind of plan.inducciones) {
     for (const t of ind.tareas) {
-      t.responsableNombre = t.responsableUserId ? (nombres.get(t.responsableUserId) ?? null) : null;
+      t.editadoPorNombre = t.editadoPorUserId ? (nombres.get(t.editadoPorUserId) ?? null) : null;
     }
   }
   return plan;
@@ -458,32 +431,28 @@ export async function getPlanDetalle(id: string): Promise<PlanDetalle> {
   // Responsable vivo = asesor con asignación activa del colegio (no editable en el plan).
   const responsableUserId = await repo.findResponsableAsesorDeColegio(plan.colegioId, prisma);
   plan.responsableUserId = responsableUserId;
-  const ids = [responsableUserId, ...plan.inducciones.flatMap((i) => i.tareas.map((t) => t.responsableUserId))].filter((x): x is string => Boolean(x));
+  const ids = [responsableUserId, ...plan.inducciones.flatMap((i) => i.tareas.map((t) => t.editadoPorUserId))].filter((x): x is string => Boolean(x));
   const nombres = await repo.getUserNames(ids, prisma);
   plan.responsableNombre = responsableUserId ? (nombres.get(responsableUserId) ?? null) : null;
   for (const ind of plan.inducciones) {
-    for (const t of ind.tareas) t.responsableNombre = t.responsableUserId ? (nombres.get(t.responsableUserId) ?? null) : null;
+    for (const t of ind.tareas) t.editadoPorNombre = t.editadoPorUserId ? (nombres.get(t.editadoPorUserId) ?? null) : null;
   }
 
-  const ahora = new Date();
+  // Estado y progreso de cada inducción se DERIVAN de sus criterios (checklist). La próxima
+  // acción/fecha procede del reporte (flujo de reuniones), no de los criterios.
   const reportes = await reporteRepo.latestReportesPorInducciones(plan.inducciones.map((i) => i.id), prisma);
   const inducciones: InduccionResumen[] = plan.inducciones.map((ind) => {
-    const rep = reportes.get(ind.id) ?? null;
-    const tareasCompletadas = ind.tareas.filter((t) => t.avance >= 100).length;
-    const proximaTarea = ind.tareas
-      .filter((t) => t.avance < 100 && t.proximaFecha)
-      .map((t) => t.proximaFecha as Date)
-      .sort((a, b) => a.getTime() - b.getTime())[0] ?? null;
-    const proximaFecha = rep?.proximaFecha ?? proximaTarea;
-    const estado = estadoInduccion({ progreso: ind.progreso, reporte: rep?.min ?? null, proximaFecha, ahora });
-    return { id: ind.id, code: ind.code, nombre: ind.nombre, progreso: ind.progreso, estado, proximaFecha, tareasCompletadas, tareasTotal: ind.tareas.length };
+    const tareasTotal = ind.tareas.length;
+    const tareasCompletadas = ind.tareas.filter((t) => t.completado).length;
+    const estado = estadoInduccion({ completados: tareasCompletadas, total: tareasTotal });
+    const proximaFecha = reportes.get(ind.id)?.proximaFecha ?? null;
+    return { id: ind.id, code: ind.code, nombre: ind.nombre, progreso: ind.progreso, estado, proximaFecha, tareasCompletadas, tareasTotal };
   });
   const resumen: PlanResumen = {
     avanceGeneral: plan.progreso,
     completadas: inducciones.filter((i) => i.estado === "COMPLETADA").length,
     enProceso: inducciones.filter((i) => i.estado === "EN_PROGRESO").length,
     pendientes: inducciones.filter((i) => i.estado === "PENDIENTE").length,
-    vencidas: inducciones.filter((i) => i.estado === "VENCIDA").length,
   };
   return { plan, inducciones, resumen };
 }
@@ -564,13 +533,10 @@ export async function getMatrizFiltrosOpciones(): Promise<{
   };
 }
 
-export async function getCatalogosParaPlan(): Promise<{
-  estados: { id: string; nombre: string }[];
-  inducciones: { id: string; nombre: string }[];
-}> {
+export async function getCatalogosParaPlan(): Promise<{ inducciones: { id: string; nombre: string }[] }> {
   await requirePermission("recuperacion.ver");
-  const [estados, inducciones] = await Promise.all([listEstadosTareaActivos(), listInduccionesActivas()]);
-  return { estados, inducciones };
+  const inducciones = await listInduccionesActivas();
+  return { inducciones };
 }
 
 export async function listPlanesPorColegio(colegioId: string): Promise<PlanListItem[]> {
@@ -645,15 +611,16 @@ export async function quitarTarea(tareaId: string): Promise<void> {
   await quitarTareaCore(prisma, { tareaId, actorUserId: actor.id, restrictToAsesorProfileId });
 }
 
-// Operaciones OPERATIVAS (ejecución): el ASESOR sí puede.
-export async function actualizarTareaOperativa(tareaId: string, data: TareaOperativaInput): Promise<void> {
+// Marcar/comentar criterios (ejecución): el ASESOR de sus colegios y la jefatura autorizada.
+// El autor SIEMPRE proviene de la sesión (actor.id); no hay selección de responsable.
+export async function cambiarCompletado(tareaId: string, completado: boolean): Promise<void> {
   const actor = await requirePermission("recuperacion.editar");
   const restrictToAsesorProfileId = await restriccionDe(actor);
-  await actualizarTareaOperativaCore(prisma, { tareaId, data, actorUserId: actor.id, restrictToAsesorProfileId });
+  await cambiarCompletadoCore(prisma, { tareaId, completado, actorUserId: actor.id, restrictToAsesorProfileId });
 }
 
-export async function cambiarAvance(tareaId: string, avance: number): Promise<void> {
+export async function cambiarComentario(tareaId: string, comentario: string | undefined): Promise<void> {
   const actor = await requirePermission("recuperacion.editar");
   const restrictToAsesorProfileId = await restriccionDe(actor);
-  await cambiarAvanceCore(prisma, { tareaId, avance, actorUserId: actor.id, restrictToAsesorProfileId });
+  await cambiarComentarioCore(prisma, { tareaId, comentario: comentario ?? null, actorUserId: actor.id, restrictToAsesorProfileId });
 }
